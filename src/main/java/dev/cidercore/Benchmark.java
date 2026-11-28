@@ -28,6 +28,10 @@ public final class Benchmark {
     private static final int GALLERY_Y = 200;
     private static final int GALLERY_Z = SCENE_Z;
     private static final boolean GALLERY = Boolean.getBoolean("ciderlight.benchGallery");
+    private static final boolean GLOW_ROOM = Boolean.getBoolean("ciderlight.benchGlowRoom");
+    private static final int GLOW_ROOM_X = SCENE_X + 3000;
+    private static final int GLOW_ROOM_Y = 200;
+    private static final int GLOW_ROOM_Z = SCENE_Z;
     private static int galleryCameraX() {
         return GALLERY_X + GALLERY_SOURCES.length * 7 / 2 + 3;
     }
@@ -130,6 +134,9 @@ public final class Benchmark {
         ticksInWorld++;
         if (GALLERY) {
             galleryTick(minecraft);
+        }
+        if (GLOW_ROOM) {
+            glowRoomTick(minecraft);
         }
         boolean sceneMode = Boolean.getBoolean("ciderlight.benchScene");
         if (sceneMode && ticksInWorld == SETTLE_TICKS / 2 && minecraft.getSingleplayerServer() != null) {
@@ -467,6 +474,66 @@ public final class Benchmark {
                         + Integer.getInteger("ciderlight.benchYaw", 0) + " " + Integer.getInteger("ciderlight.benchPitch", 5));
             });
         }
+    }
+
+    /**
+     * -Dciderlight.benchGlowRoom=true: a sealed black room with three stained-glass panes (red, blue, orange) and a
+     * glowstone behind each, a lit campfire in the middle for smoke particles, and the camera facing the panes. The
+     * filter path and the particle tint are judged from one deterministic shot.
+     */
+    private static void glowRoomTick(final Minecraft minecraft) {
+        MinecraftServer server = minecraft.getSingleplayerServer();
+        if (server == null || minecraft.player == null) {
+            return;
+        }
+        if (ticksInWorld == SETTLE_TICKS / 2) {
+            server.execute(() -> {
+                var source = server.createCommandSourceStack().withSuppressedOutput();
+                server.getCommands().performPrefixedCommand(source, "gamemode creative @a");
+                server.getCommands().performPrefixedCommand(source, "tp @a " + (GLOW_ROOM_X + 6) + " " + (GLOW_ROOM_Y + 1) + " " + (GLOW_ROOM_Z + 2)
+                    + " 0 0");
+            });
+        }
+        if (ticksInWorld == SETTLE_TICKS + 5) {
+            server.execute(() -> buildGlowRoom(server));
+        }
+    }
+
+    private static void buildGlowRoom(final MinecraftServer server) {
+        int gx = GLOW_ROOM_X;
+        int gy = GLOW_ROOM_Y;
+        int gz = GLOW_ROOM_Z;
+        var c = server.createCommandSourceStack().withSuppressedOutput();
+        String[] shell = {
+            "time set 18000", "weather clear", "gamerule doDaylightCycle false", "gamerule advance_time false",
+            "gamerule advance_weather false", "gamemode creative @a",
+            // Readable surfaces: black concrete walls would stay black whatever the light does.
+            "fill " + gx + " " + (gy - 1) + " " + gz + " " + (gx + 12) + " " + (gy + 5) + " " + (gz + 12) + " deepslate_bricks",
+            "fill " + (gx + 1) + " " + gy + " " + (gz + 1) + " " + (gx + 11) + " " + (gy + 4) + " " + (gz + 11) + " air",
+            "fill " + (gx + 1) + " " + (gy - 1) + " " + (gz + 1) + " " + (gx + 11) + " " + (gy - 1) + " " + (gz + 11) + " polished_blackstone",
+            // A faint fill light at the camera end, and the campfire off to one side so its smoke does not hide a pane.
+            "setblock " + (gx + 2) + " " + (gy + 2) + " " + (gz + 2) + " soul_lantern",
+            // Right in front of the red pane, so its smoke column rises through the filtered light: the particle tint
+            // is readable in the same shot as the filter.
+            "setblock " + (gx + 4) + " " + (gy - 1) + " " + (gz + 7) + " campfire[lit=true]",
+            "tp @a " + (gx + 6.5) + " " + (gy + 1.8) + " " + (gz + 2.5) + " 0 0"
+        };
+        for (String command : shell) {
+            server.getCommands().performPrefixedCommand(c, command);
+        }
+        // Three panes in the far wall, each with a glowstone directly behind it.
+        String[] panes = {"red_stained_glass", "light_blue_stained_glass", "orange_stained_glass"};
+        for (int i = 0; i < panes.length; i++) {
+            int x = gx + 4 + i * 2;
+            int y = gy + 1;
+            int z = gz + 11;
+            server.getCommands().performPrefixedCommand(c, "setblock " + x + " " + y + " " + z + " " + panes[i]);
+            server.getCommands().performPrefixedCommand(c, "setblock " + x + " " + y + " " + (z + 1) + " glowstone");
+            // A second pane pair, two blocks up, under the same glowstone.
+            server.getCommands().performPrefixedCommand(c, "setblock " + x + " " + (y + 2) + " " + z + " " + panes[i]);
+            server.getCommands().performPrefixedCommand(c, "setblock " + x + " " + (y + 2) + " " + (z + 1) + " glowstone");
+        }
+        LOGGER.info("Ciderlight bench: built glow room with {} stained-glass panes", panes.length);
     }
 
     private static void buildColoredGallery(final MinecraftServer server) {

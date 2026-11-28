@@ -48,7 +48,7 @@ import org.slf4j.LoggerFactory;
  * Core-side world data and Metal propagation for colored block light (additive in 0.3.0).
  *
  * <p>M1 scope: static vanilla sources, a camera-local 3D radiance volume, GPU compute injection/propagation, and a
- * 3D texture sampled by Ciderlight. Filters, held sources and dynamic entities are added in later milestones.</p>
+ * 3D texture sampled by a shader module (Ciderglow samples it per terrain vertex).</p>
  */
 public final class ColoredLightsService implements ColoredLights {
 	// Low quality by default; the Colored Light Quality setting changes these (64x32x64 / 96x48x96 / 128x64x128).
@@ -915,9 +915,9 @@ public final class ColoredLightsService implements ColoredLights {
 			readConfigBlocks(root, "blocks", false);
 			readConfigBlocks(root, "tags", true);
 			readConfigFilters(root);
-			LOGGER.info("Ciderlight: loaded colored-light config {}", path);
+			LOGGER.info("Cidercore: loaded colored-light config {}", path);
 		} catch (RuntimeException | IOException e) {
-			LOGGER.warn("Ciderlight: could not read colored-light config {}", path, e);
+			LOGGER.warn("Cidercore: could not read colored-light config {}", path, e);
 		}
 	}
 
