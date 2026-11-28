@@ -30,10 +30,14 @@ CidercoreApi.coloredLights() -> ColoredLights
 | `textureHandle()` / `samplerHandle()` | 3D `RGBA16F` volume and clamp/linear sampler for the renderer. Do not release. |
 | `prepareFrame(Vec3 cameraPos, float partialTick)` | Called once per frame by the shader module before binding; updates sources and propagation. |
 | `frameParams()` | 12 floats: origin-relative xyz, enabled, inverse size xyz, strength, transmission, fade, reserved. |
-| `dynamicLights(Vec3 cameraPos, float[] out)` | Up to 8 dynamic point lights; 7 floats each (world xyz, rgb, intensity). |
+| `dynamicLights(Vec3 cameraPos, float[] out)` | Up to 8 dynamic point lights: held torches/lanterns (both hands), dropped glowing items, burning and glowing entities. 7 floats each (world xyz, rgb, intensity). |
 | `sample(Vec3)` | Reserved debug/query hook; currently returns `null` (GPU readback not implemented). |
 
-## Volume contents
+## Dynamic lights
+
+Vanilla's lightmap has no brightness for an item in the hand or a burning entity, so the chroma decode alone cannot
+show them. `dynamicLights` is the other half: up to eight short-range RGB point lights that a shader module adds on top.
+Ciderglow adds them to every terrain and particle vertex over a short range.
 
 Each voxel is `RGBA16F`: RGB is radiance (`color × relative strength`), A is the surviving transmission. The shader is
 expected to normalize RGB to a chroma and keep vanilla's block-light brightness (the "v1 chroma decode" the design

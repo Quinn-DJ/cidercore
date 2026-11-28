@@ -304,8 +304,11 @@ public final class ColoredLightsService implements ColoredLights {
 			if (count >= 8) {
 				break;
 			}
-			if (entity instanceof Player) {
-				continue; // held lights already have their own brightness path
+			if (entity instanceof Player player) {
+				// Held lights carry no vanilla brightness either (the lightmap has no entry for an item), so they are
+				// point lights like the entity sources below.
+				count = addHeldLight(count, player, out);
+				continue;
 			}
 			Vec3 pos = entity.position().add(0.0, entity.getBbHeight() * 0.5, 0.0);
 			LightColor color = null;
@@ -341,6 +344,33 @@ public final class ColoredLightsService implements ColoredLights {
 			out[base + 4] = color.g();
 			out[base + 5] = color.b();
 			out[base + 6] = intensity;
+			count++;
+		}
+		return count;
+	}
+
+	/** Appends the source a player's hands carry to the dynamic point-light list, if the item emits light. */
+	private int addHeldLight(final int index, final Player player, final float[] out) {
+		int count = index;
+		for (ItemStack stack : new ItemStack[]{player.getMainHandItem(), player.getOffhandItem()}) {
+			if (count >= 8 || stack.isEmpty()) {
+				continue;
+			}
+			int emission = itemEmission(stack);
+			Block block = stack.getItem() instanceof BlockItem blockItem ? blockItem.getBlock() : (stack.is(Items.LAVA_BUCKET) ? Blocks.LAVA : null);
+			Rule rule = block == null ? null : ruleFor(block.defaultBlockState());
+			if (emission <= 0 || rule == null) {
+				continue;
+			}
+			Vec3 pos = player.getEyePosition().add(0.0, -0.3, 0.0);
+			int base = count * 7;
+			out[base] = (float)pos.x;
+			out[base + 1] = (float)pos.y;
+			out[base + 2] = (float)pos.z;
+			out[base + 3] = rule.color.r();
+			out[base + 4] = rule.color.g();
+			out[base + 5] = rule.color.b();
+			out[base + 6] = (emission / 15.0F) * rule.strength * 0.8F;
 			count++;
 		}
 		return count;
