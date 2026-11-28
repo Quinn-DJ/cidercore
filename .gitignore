@@ -3,6 +3,9 @@
 build/
 out/
 
+# IDE output (IntelliJ compiles to bin/)
+bin/
+
 # Fabric dev workspace
 run/
 
