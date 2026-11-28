@@ -11,6 +11,7 @@ import dev.cidercore.api.LightColor;
 import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -18,9 +19,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
@@ -40,7 +43,6 @@ import net.fabricmc.loader.api.FabricLoader;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.lwjgl.system.MemoryUtil;
 
 /**
  * Core-side world data and Metal propagation for colored block light (additive in 0.3.0).
@@ -56,9 +58,19 @@ public final class ColoredLightsService implements ColoredLights {
 	private int halfX = this.sizeX / 2;
 	private int halfY = this.sizeY / 2;
 	private int halfZ = this.sizeZ / 2;
-	private static final int REFRESH_FRAMES = 40;
+	private static final int SOURCE_REFRESH_FRAMES = 20;
 	private static final int MAX_SOURCES = 512;
+	private static final int MAX_SECTION_SOURCES = 128;
 	private static final int SOURCE_FLOATS = 8;
+	/** Section cache granularity: the same 16³ sections Minecraft stores, so a block change rebuilds 4096 voxels. */
+	private static final int SECTION = 16;
+	private static final int SECTION_VOXELS = SECTION * SECTION * SECTION;
+	private static final int CODE_AIR = 0;
+	private static final int CODE_OPAQUE = 1;
+	private static final int CODE_FILTER = 2;
+	private static final int PALETTE_MAX = 16;
+	private static final long SOURCE_SEED = 1469598103934665603L;
+	private static final long SOURCE_PRIME = 1099511628211L;
 	private static final int THREADS_X = 8;
 	private static final int THREADS_Y = 8;
 	private static final int THREADS_Z = 4;
@@ -98,7 +110,19 @@ public final class ColoredLightsService implements ColoredLights {
 	private boolean featureEnabled = true;
 	private boolean gpuReady;
 	private volatile boolean volumeDirty = true;
-	private int refreshTimer;
+	/** Materials changed since the last upload/voxelize pass (sources alone do not need it). */
+	private boolean materialDirty = true;
+	/** Per-16³-section material/source cache, keyed by SectionPos.asLong; only stale sections are rebuilt. */
+	private final Long2ObjectOpenHashMap<Section> sections = new Long2ObjectOpenHashMap<>();
+	private @Nullable ClientLevel cachedLevel;
+	private final BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
+	private float[] materialScratch = new float[0];
+	private float[] sourceScratch = new float[MAX_SOURCES * SOURCE_FLOATS];
+	private int blockSourceCount;
+	private long sourceFingerprint = Long.MIN_VALUE;
+	/** Frames until the dynamic sources are recomputed (block sources only change with their section). */
+	private int sourceTimer;
+	private int lastRebuiltSections;
 	private int originX;
 	private int originY;
 	private int originZ;
@@ -112,6 +136,8 @@ public final class ColoredLightsService implements ColoredLights {
 	private final float[] frameParams = new float[12];
 	private long debugStartNanos;
 	private long debugCpuNanos;
+	private long debugScanNanos;
+	private long debugRebuiltSections;
 	private int debugFrames;
 	private final MemorySegment countSegment = Arena.global().allocate(Integer.BYTES, Integer.BYTES);
 	private final MemorySegment decaySegment = Arena.global().allocate(Float.BYTES, Float.BYTES);
@@ -387,12 +413,22 @@ public final class ColoredLightsService implements ColoredLights {
 			this.originX = newOriginX;
 			this.originY = newOriginY;
 			this.originZ = newOriginZ;
-			this.refreshTimer = 0;
+			this.sourceTimer = 0;
 			this.volumeDirty = true;
 		}
-		if (originChanged || this.volumeDirty || --this.refreshTimer <= 0) {
-			this.refreshTimer = REFRESH_FRAMES;
-			scan(level, cameraPos);
+		// Materials are only rebuilt from the section cache when a section is new or a block changed inside the
+		// volume; there is no periodic full rescan any more (that was the 5 ms spike of the first version).
+		if (originChanged || sectionsDirty(level)) {
+			long start = DEBUG ? System.nanoTime() : 0L;
+			scan(level);
+			if (DEBUG) {
+				this.debugScanNanos += System.nanoTime() - start;
+				this.debugRebuiltSections += this.lastRebuiltSections;
+			}
+		}
+		if (originChanged || --this.sourceTimer <= 0) {
+			this.sourceTimer = SOURCE_REFRESH_FRAMES;
+			refreshSources(level);
 		}
 
 		if (this.volumeDirty) {
@@ -433,11 +469,16 @@ public final class ColoredLightsService implements ColoredLights {
 			return;
 		}
 		double seconds = (now - this.debugStartNanos) / 1.0e9;
-		LOGGER.info("Ciderlight colored lights: volume {}x{}x{}, origin {}, {}, {}, sources {}, steps {}, propagation CPU {} ms/frame, frames {}",
+		double frames = Math.max(1, this.debugFrames);
+		LOGGER.info("Cidercore colored lights: volume {}x{}x{}, origin {}, {}, {}, sources {}, steps {}, "
+				+ "scan CPU {} ms/frame ({} section rebuilds), propagation CPU {} ms/frame, frames {}",
 			this.sizeX, this.sizeY, this.sizeZ, this.originX, this.originY, this.originZ, this.sourceCount, this.propagationSteps,
-			String.format(java.util.Locale.ROOT, "%.2f", this.debugCpuNanos / 1.0e6 / Math.max(1, this.debugFrames)), this.debugFrames);
+			String.format(java.util.Locale.ROOT, "%.3f", this.debugScanNanos / 1.0e6 / frames), this.debugRebuiltSections,
+			String.format(java.util.Locale.ROOT, "%.3f", this.debugCpuNanos / 1.0e6 / frames), this.debugFrames);
 		this.debugStartNanos = now;
 		this.debugCpuNanos = 0L;
+		this.debugScanNanos = 0L;
+		this.debugRebuiltSections = 0L;
 		this.debugFrames = 0;
 	}
 
@@ -452,50 +493,256 @@ public final class ColoredLightsService implements ColoredLights {
 		this.frameParams[7] = this.strength;
 	}
 
-	private void scan(final ClientLevel level, final Vec3 cameraPos) {
+	/**
+	 * Rebuilds the material volume and the block-source list from the section cache. Only sections that are new or
+	 * whose revision changed are read from the world; the rest are copied from the cache, which is what keeps a scan
+	 * in the tenths of a millisecond instead of the several milliseconds a full rescan costs.
+	 */
+	private void scan(final ClientLevel level) {
 		this.volumeDirty = true;
+		ensureScratch();
+		if (level != this.cachedLevel) {
+			this.sections.clear();
+			this.cachedLevel = level;
+		}
+		int sx0 = Math.floorDiv(this.originX, SECTION);
+		int sx1 = Math.floorDiv(this.originX + this.sizeX - 1, SECTION);
+		int sy0 = Math.floorDiv(this.originY, SECTION);
+		int sy1 = Math.floorDiv(this.originY + this.sizeY - 1, SECTION);
+		int sz0 = Math.floorDiv(this.originZ, SECTION);
+		int sz1 = Math.floorDiv(this.originZ + this.sizeZ - 1, SECTION);
+		int rebuilt = 0;
 		int count = 0;
-		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-		for (int x = 0; x < this.sizeX; x++) {
-			for (int y = 0; y < this.sizeY; y++) {
-				for (int z = 0; z < this.sizeZ; z++) {
-					pos.set(this.originX + x, this.originY + y, this.originZ + z);
-					BlockState state = level.getBlockState(pos);
-					int emission = state.getLightEmission();
-					Filter filter = emission > 0 ? null : filterFor(state);
-					if (emission <= 0 && filter == null && !state.isSolidRender()) {
-						writeMaterial(index(x, y, z), 1.0F, 1.0F, 1.0F, 1.0F);
+		for (int sx = sx0; sx <= sx1; sx++) {
+			for (int sy = sy0; sy <= sy1; sy++) {
+				for (int sz = sz0; sz <= sz1; sz++) {
+					Section section = section(level, sx, sy, sz);
+					if (section == null) {
 						continue;
 					}
-					if (emission <= 0 && filter == null) {
-						writeMaterial(index(x, y, z), 0.0F, 0.0F, 0.0F, 0.0F);
-						continue;
+					if (section.builtRevision == section.revision) {
+						rebuilt++;
 					}
-					if (filter != null) {
-						writeMaterial(index(x, y, z), filter.tint.r(), filter.tint.g(), filter.tint.b(), filter.transmission);
-					} else {
-						writeMaterial(index(x, y, z), 1.0F, 1.0F, 1.0F, 1.0F);
+					copySection(section, sx, sy, sz);
+					for (int i = 0; i < section.sourceCount && count < MAX_SOURCES; i++) {
+						int base = i * SOURCE_FLOATS;
+						int dst = count++ * SOURCE_FLOATS;
+						this.sourceScratch[dst] = sx * SECTION + section.sources[base] - this.originX;
+						this.sourceScratch[dst + 1] = sy * SECTION + section.sources[base + 1] - this.originY;
+						this.sourceScratch[dst + 2] = sz * SECTION + section.sources[base + 2] - this.originZ;
+						this.sourceScratch[dst + 3] = section.sources[base + 3];
+						this.sourceScratch[dst + 4] = section.sources[base + 4];
+						this.sourceScratch[dst + 5] = section.sources[base + 5];
+						this.sourceScratch[dst + 6] = section.sources[base + 6];
+						this.sourceScratch[dst + 7] = 0.0F;
 					}
-					if (emission <= 0) {
-						continue;
-					}
-					Rule rule = ruleFor(state);
-					if (rule == null) {
-						continue;
-					}
-					float strength = (emission / 15.0F) * rule.strength;
-					if (strength <= 0.0F) {
-						continue;
-					}
-					if (count >= MAX_SOURCES) {
-						break;
-					}
-					writeSource(count++, x + 0.5F, y + 0.5F, z + 0.5F, strength, rule.color);
 				}
 			}
 		}
-		// Held sources are added after the block scan; the existing held-light brightness uses the same items, and
-		// the volume contributes their color to the surrounding surfaces.
+		this.blockSourceCount = count;
+		this.lastRebuiltSections = rebuilt;
+		uploadMaterials();
+	}
+
+	/** True when any cached section is stale, or a section now has a loaded chunk but no cache entry. */
+	private boolean sectionsDirty(final ClientLevel level) {
+		if (level != this.cachedLevel) {
+			return true;
+		}
+		int sx0 = Math.floorDiv(this.originX, SECTION);
+		int sx1 = Math.floorDiv(this.originX + this.sizeX - 1, SECTION);
+		int sy0 = Math.floorDiv(this.originY, SECTION);
+		int sy1 = Math.floorDiv(this.originY + this.sizeY - 1, SECTION);
+		int sz0 = Math.floorDiv(this.originZ, SECTION);
+		int sz1 = Math.floorDiv(this.originZ + this.sizeZ - 1, SECTION);
+		for (int sx = sx0; sx <= sx1; sx++) {
+			for (int sy = sy0; sy <= sy1; sy++) {
+				for (int sz = sz0; sz <= sz1; sz++) {
+					Section section = this.sections.get(SectionPos.asLong(sx, sy, sz));
+					if (section == null) {
+						this.probe.set(sx * SECTION, sy * SECTION, sz * SECTION);
+						if (level.hasChunkAt(this.probe)) {
+							return true;
+						}
+					} else if (section.builtRevision != section.revision) {
+						return true;
+					} else if (!section.loaded) {
+						this.probe.set(sx * SECTION, sy * SECTION, sz * SECTION);
+						if (level.hasChunkAt(this.probe)) {
+							return true;
+						}
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	/** The cached section, rebuilt first when it is stale; {@code null} while its chunk is not loaded. */
+	private @Nullable Section section(final ClientLevel level, final int sx, final int sy, final int sz) {
+		Section section = this.sections.get(SectionPos.asLong(sx, sy, sz));
+		this.probe.set(sx * SECTION, sy * SECTION, sz * SECTION);
+		boolean chunkLoaded = level.hasChunkAt(this.probe);
+		if (section != null && section.loaded == chunkLoaded && section.builtRevision == section.revision) {
+			return section;
+		}
+		if (!chunkLoaded) {
+			// Keep the last known data: the chunk may come back, and stale dark blocks are better than a hole. The
+			// reload bumps the revision, so the section is rebuilt from the new chunk.
+			if (section != null) {
+				section.loaded = false;
+			}
+			return section;
+		}
+		if (section == null) {
+			section = new Section();
+			this.sections.put(SectionPos.asLong(sx, sy, sz), section);
+		} else if (!section.loaded) {
+			section.loaded = true;
+			section.revision++;
+		}
+		return build(level, sx, sy, sz, section);
+	}
+
+	/** Reads one 16³ section: material code per voxel and the light sources inside it. */
+	private Section build(final ClientLevel level, final int sx, final int sy, final int sz, final Section section) {
+		if (section.codes == null) {
+			section.codes = new byte[SECTION_VOXELS];
+			section.palette = new float[PALETTE_MAX * 4];
+			section.sources = new float[MAX_SECTION_SOURCES * SOURCE_FLOATS];
+		}
+		section.paletteCount = 0;
+		section.sourceCount = 0;
+		int bx = sx * SECTION;
+		int by = sy * SECTION;
+		int bz = sz * SECTION;
+		for (int y = 0; y < SECTION; y++) {
+			for (int z = 0; z < SECTION; z++) {
+				int row = (y * SECTION + z) * SECTION;
+				for (int x = 0; x < SECTION; x++) {
+					this.probe.set(bx + x, by + y, bz + z);
+					BlockState state = level.getBlockState(this.probe);
+					int emission = state.getLightEmission();
+					byte code;
+					if (emission > 0) {
+						code = CODE_AIR;
+						Rule rule = ruleFor(state);
+						float strength = rule == null ? 0.0F : (emission / 15.0F) * rule.strength;
+						if (strength > 0.0F && section.sourceCount < MAX_SECTION_SOURCES) {
+							int base = section.sourceCount++ * SOURCE_FLOATS;
+							section.sources[base] = x + 0.5F;
+							section.sources[base + 1] = y + 0.5F;
+							section.sources[base + 2] = z + 0.5F;
+							section.sources[base + 3] = strength;
+							section.sources[base + 4] = rule.color.r();
+							section.sources[base + 5] = rule.color.g();
+							section.sources[base + 6] = rule.color.b();
+							section.sources[base + 7] = 0.0F;
+						}
+					} else {
+						Filter filter = filterFor(state);
+						if (filter != null) {
+							code = paletteCode(section, filter);
+						} else if (state.isSolidRender()) {
+							code = CODE_OPAQUE;
+						} else {
+							code = CODE_AIR;
+						}
+					}
+					section.codes[row + x] = code;
+				}
+			}
+		}
+		section.builtRevision = section.revision;
+		return section;
+	}
+
+	private byte paletteCode(final Section section, final Filter filter) {
+		for (int i = 0; i < section.paletteCount; i++) {
+			int p = i * 4;
+			if (section.palette[p] == filter.tint.r() && section.palette[p + 1] == filter.tint.g()
+				&& section.palette[p + 2] == filter.tint.b() && section.palette[p + 3] == filter.transmission) {
+				return (byte)(CODE_FILTER + i);
+			}
+		}
+		if (section.paletteCount >= PALETTE_MAX) {
+			// More distinct filters than palette slots in one section: treat it as solid rather than wrong-tinted.
+			return (byte)CODE_OPAQUE;
+		}
+		int p = section.paletteCount * 4;
+		section.palette[p] = filter.tint.r();
+		section.palette[p + 1] = filter.tint.g();
+		section.palette[p + 2] = filter.tint.b();
+		section.palette[p + 3] = filter.transmission;
+		return (byte)(CODE_FILTER + section.paletteCount++);
+	}
+
+	/** Copies the cached section's overlap with the volume into the scratch buffer, expanding codes to float4. */
+	private void copySection(final Section section, final int sx, final int sy, final int sz) {
+		int wx0 = Math.max(this.originX, sx * SECTION);
+		int wx1 = Math.min(this.originX + this.sizeX, sx * SECTION + SECTION);
+		int wy0 = Math.max(this.originY, sy * SECTION);
+		int wy1 = Math.min(this.originY + this.sizeY, sy * SECTION + SECTION);
+		int wz0 = Math.max(this.originZ, sz * SECTION);
+		int wz1 = Math.min(this.originZ + this.sizeZ, sz * SECTION + SECTION);
+		if (wx0 >= wx1 || wy0 >= wy1 || wz0 >= wz1) {
+			return;
+		}
+		int bx = sx * SECTION;
+		int by = sy * SECTION;
+		int bz = sz * SECTION;
+		float[] palette = section.palette;
+		float[] scratch = this.materialScratch;
+		for (int y = wy0; y < wy1; y++) {
+			int srcY = y - by;
+			for (int z = wz0; z < wz1; z++) {
+				int srcRow = (srcY * SECTION + (z - bz)) * SECTION;
+				int dstRow = (((y - this.originY) * this.sizeZ) + (z - this.originZ)) * this.sizeX;
+				for (int x = wx0; x < wx1; x++) {
+					int code = section.codes[srcRow + (x - bx)] & 0xFF;
+					int dst = (dstRow + (x - this.originX)) * 4;
+					if (code == CODE_OPAQUE) {
+						scratch[dst] = 0.0F;
+						scratch[dst + 1] = 0.0F;
+						scratch[dst + 2] = 0.0F;
+						scratch[dst + 3] = 0.0F;
+					} else if (code >= CODE_FILTER) {
+						int p = (code - CODE_FILTER) * 4;
+						scratch[dst] = palette[p];
+						scratch[dst + 1] = palette[p + 1];
+						scratch[dst + 2] = palette[p + 2];
+						scratch[dst + 3] = palette[p + 3];
+					} else {
+						scratch[dst] = 1.0F;
+						scratch[dst + 1] = 1.0F;
+						scratch[dst + 2] = 1.0F;
+						scratch[dst + 3] = 1.0F;
+					}
+				}
+			}
+		}
+	}
+
+	private void ensureScratch() {
+		int voxels = this.sizeX * this.sizeY * this.sizeZ;
+		if (this.materialScratch.length != voxels * 4) {
+			this.materialScratch = new float[voxels * 4];
+		}
+	}
+
+	private void uploadMaterials() {
+		if (this.materialContents == 0L || this.materialScratch.length == 0) {
+			return;
+		}
+		long bytes = (long)this.materialScratch.length * Float.BYTES;
+		MemorySegment destination = MemorySegment.ofAddress(this.materialContents).reinterpret(bytes);
+		MemorySegment.copy(this.materialScratch, 0, destination, ValueLayout.JAVA_FLOAT, 0L, this.materialScratch.length);
+		this.materialDirty = true;
+	}
+
+	/** Rebuilds the source list from the block sources plus the dynamic ones, and re-propagates when it changed. */
+	private void refreshSources(final ClientLevel level) {
+		int count = this.blockSourceCount;
 		for (Player player : level.players()) {
 			if (count >= MAX_SOURCES) {
 				break;
@@ -508,7 +755,26 @@ public final class ColoredLightsService implements ColoredLights {
 		if (count < MAX_SOURCES) {
 			count = addEntitySources(count, level);
 		}
+		long fingerprint = SOURCE_SEED ^ count;
+		for (int i = 0; i < count * SOURCE_FLOATS; i++) {
+			fingerprint = (fingerprint ^ Float.floatToIntBits(this.sourceScratch[i])) * SOURCE_PRIME;
+		}
+		if (fingerprint != this.sourceFingerprint) {
+			this.sourceFingerprint = fingerprint;
+			this.volumeDirty = true;
+		}
 		this.sourceCount = count;
+		uploadSources(count);
+	}
+
+	private void uploadSources(final int count) {
+		if (this.sourceContents == 0L || count <= 0) {
+			return;
+		}
+		long bytes = (long)count * SOURCE_FLOATS * Float.BYTES;
+		MemorySegment destination = MemorySegment.ofAddress(this.sourceContents)
+			.reinterpret((long)MAX_SOURCES * SOURCE_FLOATS * Float.BYTES);
+		MemorySegment.copy(this.sourceScratch, 0, destination, ValueLayout.JAVA_FLOAT, 0L, count * SOURCE_FLOATS);
 	}
 
 	private int addEntitySources(final int start, final ClientLevel level) {
@@ -545,7 +811,7 @@ public final class ColoredLightsService implements ColoredLights {
 		if (x < 0.0F || y < 0.0F || z < 0.0F || x >= this.sizeX || y >= this.sizeY || z >= this.sizeZ) {
 			return index;
 		}
-		writeSource(index, x, y, z, strength, color);
+		writeSource(index, x, y, z, strength, color.r(), color.g(), color.b());
 		return index + 1;
 	}
 
@@ -568,17 +834,6 @@ public final class ColoredLightsService implements ColoredLights {
 
 	private int index(final int x, final int y, final int z) {
 		return (y * this.sizeZ + z) * this.sizeX + x;
-	}
-
-	private void writeMaterial(final int index, final float r, final float g, final float b, final float transmission) {
-		if (this.materialContents == 0L) {
-			return;
-		}
-		long offset = this.materialContents + (long)index * 4L * Float.BYTES;
-		MemoryUtil.memPutFloat(offset, r);
-		MemoryUtil.memPutFloat(offset + 4, g);
-		MemoryUtil.memPutFloat(offset + 8, b);
-		MemoryUtil.memPutFloat(offset + 12, transmission);
 	}
 
 	private @Nullable Filter filterFor(final BlockState state) {
@@ -777,6 +1032,9 @@ public final class ColoredLightsService implements ColoredLights {
 			return;
 		}
 		this.finalTexture = this.pingTexture;
+		ensureScratch();
+		this.materialDirty = true;
+		this.sourceFingerprint = Long.MIN_VALUE;
 		this.gpuReady = true;
 		this.volumeDirty = true;
 	}
@@ -874,11 +1132,14 @@ public final class ColoredLightsService implements ColoredLights {
 			}
 			MetalNative.computeBarrier(enc);
 
-			MetalNative.computeSetPipeline(enc, this.materialPipeline);
-			MetalNative.computeSetTexture(enc, 0, this.materialTexture);
-			MetalNative.computeSetBuffer(enc, 0, this.materialBuffer, 0L);
-			MetalNative.computeDispatch(enc, groupsX(), groupsY(), groupsZ(), THREADS_X, THREADS_Y, THREADS_Z);
-			MetalNative.computeBarrier(enc);
+			if (this.materialDirty) {
+				MetalNative.computeSetPipeline(enc, this.materialPipeline);
+				MetalNative.computeSetTexture(enc, 0, this.materialTexture);
+				MetalNative.computeSetBuffer(enc, 0, this.materialBuffer, 0L);
+				MetalNative.computeDispatch(enc, groupsX(), groupsY(), groupsZ(), THREADS_X, THREADS_Y, THREADS_Z);
+				MetalNative.computeBarrier(enc);
+				this.materialDirty = false;
+			}
 
 			MetalNative.computeSetPipeline(enc, this.splatPipeline);
 			MetalNative.computeSetTexture(enc, 0, this.sourceTexture);
@@ -923,19 +1184,20 @@ public final class ColoredLightsService implements ColoredLights {
 		return (this.sizeZ + THREADS_Z - 1) / THREADS_Z;
 	}
 
-	private void writeSource(final int index, final float x, final float y, final float z, final float strength, final LightColor color) {
-		if (this.sourceContents == 0L) {
+	private void writeSource(final int index, final float x, final float y, final float z, final float strength,
+	                         final float r, final float g, final float b) {
+		if (index >= MAX_SOURCES) {
 			return;
 		}
-		long offset = this.sourceContents + (long)index * SOURCE_FLOATS * Float.BYTES;
-		MemoryUtil.memPutFloat(offset, x);
-		MemoryUtil.memPutFloat(offset + 4, y);
-		MemoryUtil.memPutFloat(offset + 8, z);
-		MemoryUtil.memPutFloat(offset + 12, strength);
-		MemoryUtil.memPutFloat(offset + 16, color.r());
-		MemoryUtil.memPutFloat(offset + 20, color.g());
-		MemoryUtil.memPutFloat(offset + 24, color.b());
-		MemoryUtil.memPutFloat(offset + 28, 0.0F);
+		int base = index * SOURCE_FLOATS;
+		this.sourceScratch[base] = x;
+		this.sourceScratch[base + 1] = y;
+		this.sourceScratch[base + 2] = z;
+		this.sourceScratch[base + 3] = strength;
+		this.sourceScratch[base + 4] = r;
+		this.sourceScratch[base + 5] = g;
+		this.sourceScratch[base + 6] = b;
+		this.sourceScratch[base + 7] = 0.0F;
 	}
 
 	public static void onDeviceCreated(final MetalDevice device) {
@@ -944,15 +1206,32 @@ public final class ColoredLightsService implements ColoredLights {
 
 	public static void onBlockChanged(final BlockPos pos) {
 		ColoredLightsService service = INSTANCE;
-		if (pos.getX() >= service.originX && pos.getX() < service.originX + service.sizeX
-			&& pos.getY() >= service.originY && pos.getY() < service.originY + service.sizeY
-			&& pos.getZ() >= service.originZ && pos.getZ() < service.originZ + service.sizeZ) {
-			service.volumeDirty = true;
+		Section section = service.sections.get(SectionPos.asLong(
+			SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getY()), SectionPos.blockToSectionCoord(pos.getZ())));
+		if (section != null) {
+			section.revision++;
+			if (pos.getX() >= service.originX && pos.getX() < service.originX + service.sizeX
+				&& pos.getY() >= service.originY && pos.getY() < service.originY + service.sizeY
+				&& pos.getZ() >= service.originZ && pos.getZ() < service.originZ + service.sizeZ) {
+				service.volumeDirty = true;
+			}
 		}
 	}
 
 	public static void detachCurrent() {
 		INSTANCE.detach();
+	}
+
+	/** One cached 16³ section: material codes (0 air, 1 opaque, 2+ palette filter), their palette, and its sources. */
+	private static final class Section {
+		long revision;
+		long builtRevision = -1L;
+		boolean loaded = true;
+		byte @Nullable [] codes;
+		float @Nullable [] palette;
+		int paletteCount;
+		float @Nullable [] sources;
+		int sourceCount;
 	}
 
 	private record Rule(LightColor color, float strength) {
