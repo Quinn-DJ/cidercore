@@ -8,11 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
-/** The versioning contract modules check at runtime: API version and the v2 capability bits. */
+/** The versioning contract modules check at runtime: API version and the capability bits. */
 class CidercoreApiTest {
     @Test
-    void apiVersionIsThree() {
-        assertEquals(3, CidercoreApi.API_VERSION, "API v3 adds the colored-light surface");
+    void apiVersionStaysTwo() {
+        assertEquals(2, CidercoreApi.API_VERSION, "colored lights are additive; the version only changes on a breaking change");
     }
 
     @Test

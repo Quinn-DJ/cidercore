@@ -43,7 +43,7 @@ import org.slf4j.LoggerFactory;
 import org.lwjgl.system.MemoryUtil;
 
 /**
- * Core-side world data and Metal propagation for colored block light (API v3).
+ * Core-side world data and Metal propagation for colored block light (additive in 0.3.0).
  *
  * <p>M1 scope: static vanilla sources, a camera-local 3D radiance volume, GPU compute injection/propagation, and a
  * 3D texture sampled by Ciderlight. Filters, held sources and dynamic entities are added in later milestones.</p>
@@ -67,7 +67,7 @@ public final class ColoredLightsService implements ColoredLights {
 	private static final ColoredLightsService INSTANCE = new ColoredLightsService();
 
 	private static final Logger LOGGER = LoggerFactory.getLogger("cidercore");
-	private static final boolean DEBUG = Boolean.getBoolean("ciderlight.coloredLightsDebug");
+	private static final boolean DEBUG = Boolean.getBoolean("cidercore.coloredLightsDebug");
 	private final Map<Block, Rule> blocks = new ConcurrentHashMap<>();
 	private final Set<Block> apiBlocks = ConcurrentHashMap.newKeySet();
 	private final List<TagRule> tags = new CopyOnWriteArrayList<>();
@@ -648,7 +648,7 @@ public final class ColoredLightsService implements ColoredLights {
 			return;
 		}
 		this.configLoaded = true;
-		Path path = FabricLoader.getInstance().getConfigDir().resolve("ciderlight-lights.json");
+		Path path = FabricLoader.getInstance().getConfigDir().resolve("cidercore-lights.json");
 		if (!Files.isRegularFile(path)) {
 			return;
 		}

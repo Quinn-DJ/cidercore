@@ -2,35 +2,39 @@
 
 ## 0.3.0 — unreleased
 
-### Breaking
-
-- **`CidercoreApi.API_VERSION` 2 → 3 (breaking, in 0.3.0).** Modules compiled against API v2 will
-  be rejected by the existing `context.apiVersion() != CidercoreApi.API_VERSION` guard and must be rebuilt
-  against Cidercore 0.3.0. This includes **Ciderlight** and **Cidervista**; mixed 0.2.x / 0.3.0
-  installations will not load the child modules.
-- **New required surface: `CidercoreApi.coloredLights()`.** The new `ColoredLights` service, `LightColor`,
-  `LightSample` and `EntityLightProvider` types are part of API v3. The `CAPABILITY_COLORED_LIGHTS` bit is still
-  advertised for optional sub-features and capability probing, but API version 3 guarantees that
-  `coloredLights()` exists.
-- **Distribution rule:** ship Cidercore 0.3.0 together with rebuilt Ciderlight and Cidervista. The children's
-  `fabric.mod.json` / standalone-build dependency must require Cidercore `>=0.3.0`.
-
 ### Added
 
-- Colored block-light engine (M1): core-side per-block color registry, a camera-local 3D radiance volume,
-  Metal compute injection/propagation, and terrain sampling in Ciderlight. M1 covers static vanilla block
-  sources and a warm fallback; filters, dynamic held/entity sources and the quality presets follow.
-- `ColoredLights` API v3: `registerBlock`, `registerTag`, `registerFilter`, `addEntityLightProvider`,
-  `setEnabled`, `setStrength`, `setIterations`, `textureHandle`, `samplerHandle`, `prepareFrame`, `frameParams`, `sample`.
-- M2 increments: held-light sources, material/occupancy volume, stained-glass/water/ice/leaf filters, block-update
-  dirty hook, propagation quality (64×32×64 / 96×48×96 / 128×64×128 volumes with 16/32/48 steps), and
-  terrain/particle/entity sampling.
-- M3 initial dynamic sources: dropped items, burning entities, and glow squid/allay/magma cube/blaze contribute
-  chroma to the volume and RGB point-light brightness (`dynamicLights`), sharing the eight burst-light slots with
-  explosions.
-- `config/ciderlight-lights.json` block/tag/filter overrides (loaded at world join; exact API registrations win;
-  no hot reload). Format is documented in the workspace design doc.
-- API contract in `docs/colored-lights-api.md`; `-Dciderlight.coloredLightsDebug=true` logs volume/source/steps/
-  propagation CPU statistics.
-- See the workspace design document `docs/colored-lighting-design.md` and the support matrix
-  `docs/colored-lights-sources.md`.
+- **Colored block light (core engine).** The core now owns a per-block light color registry, a camera-local 3D
+  radiance volume (`RGBA16F`, 64×32×64 / 96×48×96 / 128×64×128 depending on quality), and the Metal compute passes
+  that clear, inject, voxelize the material volume, propagate and scroll it. Propagation only runs for dirty volumes
+  and camera-grid moves; a static frame costs nothing.
+- **`CidercoreApi.coloredLights()`** returns the `ColoredLights` service: `registerBlock`, `registerTag`,
+  `registerFilter`, `addEntityLightProvider`, `setEnabled`, `setStrength`, `setIterations`, `setVolumeSize`,
+  `available`, `textureHandle`, `samplerHandle`, `prepareFrame`, `frameParams`, `dynamicLights`, `sample`. New types
+  `LightColor`, `EntityLightProvider` and `ColoredLights.LightSample` live in `dev.cidercore.api`.
+- **Built-in sources and filters.** Torches, soul torches, lanterns, campfires, lava, glowstone, sea lanterns,
+  shroomlight, frog lights, end rods, crying obsidian, respawn anchors, redstone lamps/torches, copper torches and
+  bulbs, candles (dyed candles use the dye color), amethyst clusters, sea pickles, cave vines and light blocks. The
+  16 stained glass colors and panes, water, ice and leaves act as filters (tint × transmission).
+- **Dynamic sources.** Held torches/lanterns (both hands), dropped glowing items, burning entities and glowing
+  entities (allay, glow squid, magma cube, blaze) contribute chroma to the volume and up to eight RGB point lights
+  (`dynamicLights`) for the short-range brightness vanilla block light does not carry.
+- **Configuration.** `config/cidercore-lights.json` overrides block/tag/filter colors (exact API registrations win,
+  then JSON, then built-in defaults; loaded on first world join, no hot reload yet).
+- **Diagnostics.** `-Dcidercore.coloredLightsDebug=true` logs volume size, source count, propagation steps and the
+  propagation CPU time every five seconds. The `-Dciderlight.benchGallery=true` benchmark scene builds an
+  exhibition hall with one light source per niche.
+- API contract: `docs/colored-lights-api.md`.
+
+### Compatibility
+
+- **`API_VERSION` stays at 2.** The colored-light surface is additive: existing Ciderlight 0.2.0 and Cidervista
+  builds keep loading against Cidercore 0.3.0 without a rebuild. A module that wants colored light must gate on
+  `CidercoreApi.supports(CidercoreApi.CAPABILITY_COLORED_LIGHTS)` and keep a fallback for older cores.
+- The colored-light CPU/GPU work only happens when a module calls `prepareFrame`; a core-only installation pays
+  nothing for it.
+
+### Notes
+
+- The engine is renderer-agnostic: it produces a 3D texture plus twelve frame floats, and whatever shader module
+  samples them decides the look. Ciderglow samples it at the terrain vertex stage; Ciderlight does not use it yet.

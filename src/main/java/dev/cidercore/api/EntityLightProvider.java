@@ -3,8 +3,8 @@ package dev.cidercore.api;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Optional dynamic light source provider. API v3 only consumes held sources in Ciderlight v1; dropped items, burning
- * entities and glowing entities are added in M3 through this same interface.
+ * Optional dynamic light source provider. The core's built-in providers cover held, dropped, burning and glowing
+ * sources; this interface lets a module add its own (for example a modded entity that emits light).
  */
 @FunctionalInterface
 public interface EntityLightProvider {

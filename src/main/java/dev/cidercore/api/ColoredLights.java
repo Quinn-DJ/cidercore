@@ -6,8 +6,9 @@ import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Core-side colored block-light service (API v3). The core owns the world data, the Metal volume and the propagation;
- * Ciderlight only samples the resulting 3D texture.
+ * Core-side colored block-light service (additive in 0.3.0; gate on
+ * {@link CidercoreApi#CAPABILITY_COLORED_LIGHTS}). The core owns the world data, the Metal volume and the
+ * propagation; a shader module only samples the resulting 3D texture.
  */
 public interface ColoredLights {
 	/** Registers/overrides an exact block source. Later registrations win over tags and defaults. */

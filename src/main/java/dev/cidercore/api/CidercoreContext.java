@@ -39,7 +39,7 @@ public interface CidercoreContext {
 		return CidercoreApi.frameStages();
 	}
 
-	/** The core-side colored-light service (API v3); see {@link ColoredLights}. */
+	/** The core-side colored-light service (additive in 0.3.0); see {@link ColoredLights}. */
 	default ColoredLights coloredLights() {
 		return CidercoreApi.coloredLights();
 	}
