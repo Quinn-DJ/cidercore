@@ -20,7 +20,8 @@
 		"VideoSettingsScreenMixin",
 		"FogRendererMixin",
 		"ClientLanguageMixin",
-		"ClientLevelMixin"
+		"ClientLevelMixin",
+		"ClientChunkCacheMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

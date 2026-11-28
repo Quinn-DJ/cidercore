@@ -122,7 +122,9 @@ public final class ColoredLightsService implements ColoredLights {
 	private long sourceFingerprint = Long.MIN_VALUE;
 	/** Frames until the dynamic sources are recomputed (block sources only change with their section). */
 	private int sourceTimer;
-	private int lastRebuiltSections;
+	private int lastCachedSections;
+	private long debugBlockChanges;
+	private long debugUnknownSections;
 	private int originX;
 	private int originY;
 	private int originZ;
@@ -137,7 +139,7 @@ public final class ColoredLightsService implements ColoredLights {
 	private long debugStartNanos;
 	private long debugCpuNanos;
 	private long debugScanNanos;
-	private long debugRebuiltSections;
+	private long debugCachedSections;
 	private int debugFrames;
 	private final MemorySegment countSegment = Arena.global().allocate(Integer.BYTES, Integer.BYTES);
 	private final MemorySegment decaySegment = Arena.global().allocate(Float.BYTES, Float.BYTES);
@@ -423,7 +425,7 @@ public final class ColoredLightsService implements ColoredLights {
 			scan(level);
 			if (DEBUG) {
 				this.debugScanNanos += System.nanoTime() - start;
-				this.debugRebuiltSections += this.lastRebuiltSections;
+				this.debugCachedSections += this.lastCachedSections;
 			}
 		}
 		if (originChanged || --this.sourceTimer <= 0) {
@@ -471,14 +473,17 @@ public final class ColoredLightsService implements ColoredLights {
 		double seconds = (now - this.debugStartNanos) / 1.0e9;
 		double frames = Math.max(1, this.debugFrames);
 		LOGGER.info("Cidercore colored lights: volume {}x{}x{}, origin {}, {}, {}, sources {}, steps {}, "
-				+ "scan CPU {} ms/frame ({} section rebuilds), propagation CPU {} ms/frame, frames {}",
+				+ "scan CPU {} ms/frame ({} cached sections), propagation CPU {} ms/frame, block changes {} ({} outside cached sections), frames {}",
 			this.sizeX, this.sizeY, this.sizeZ, this.originX, this.originY, this.originZ, this.sourceCount, this.propagationSteps,
-			String.format(java.util.Locale.ROOT, "%.3f", this.debugScanNanos / 1.0e6 / frames), this.debugRebuiltSections,
-			String.format(java.util.Locale.ROOT, "%.3f", this.debugCpuNanos / 1.0e6 / frames), this.debugFrames);
+			String.format(java.util.Locale.ROOT, "%.3f", this.debugScanNanos / 1.0e6 / frames), this.debugCachedSections,
+			String.format(java.util.Locale.ROOT, "%.3f", this.debugCpuNanos / 1.0e6 / frames),
+			this.debugBlockChanges, this.debugUnknownSections, this.debugFrames);
 		this.debugStartNanos = now;
 		this.debugCpuNanos = 0L;
 		this.debugScanNanos = 0L;
-		this.debugRebuiltSections = 0L;
+		this.debugCachedSections = 0L;
+		this.debugBlockChanges = 0L;
+		this.debugUnknownSections = 0L;
 		this.debugFrames = 0;
 	}
 
@@ -540,7 +545,7 @@ public final class ColoredLightsService implements ColoredLights {
 			}
 		}
 		this.blockSourceCount = count;
-		this.lastRebuiltSections = rebuilt;
+		this.lastCachedSections = rebuilt;
 		uploadMaterials();
 	}
 
@@ -1208,14 +1213,28 @@ public final class ColoredLightsService implements ColoredLights {
 		ColoredLightsService service = INSTANCE;
 		Section section = service.sections.get(SectionPos.asLong(
 			SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getY()), SectionPos.blockToSectionCoord(pos.getZ())));
-		if (section != null) {
-			section.revision++;
-			if (pos.getX() >= service.originX && pos.getX() < service.originX + service.sizeX
-				&& pos.getY() >= service.originY && pos.getY() < service.originY + service.sizeY
-				&& pos.getZ() >= service.originZ && pos.getZ() < service.originZ + service.sizeZ) {
-				service.volumeDirty = true;
-			}
+		if (section == null) {
+			service.debugUnknownSections++;
+			return;
 		}
+		service.debugBlockChanges++;
+		section.revision++;
+		if (pos.getX() >= service.originX && pos.getX() < service.originX + service.sizeX
+			&& pos.getY() >= service.originY && pos.getY() < service.originY + service.sizeY
+			&& pos.getZ() >= service.originZ && pos.getZ() < service.originZ + service.sizeZ) {
+			service.volumeDirty = true;
+		}
+	}
+
+	/** A chunk was (re)received or dropped: its cached sections no longer describe the world. */
+	public static void onChunkReplaced(final int chunkX, final int chunkZ) {
+		ColoredLightsService service = INSTANCE;
+		if (service.sections.isEmpty()) {
+			return;
+		}
+		service.sections.long2ObjectEntrySet().removeIf(entry -> SectionPos.x(entry.getLongKey()) == chunkX
+			&& SectionPos.z(entry.getLongKey()) == chunkZ);
+		service.volumeDirty = true;
 	}
 
 	public static void detachCurrent() {
