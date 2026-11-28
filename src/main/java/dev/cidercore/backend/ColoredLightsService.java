@@ -486,7 +486,9 @@ public final class ColoredLightsService implements ColoredLights {
 		this.frameParams[6] = 1.0F / this.sizeZ;
 		this.frameParams[7] = this.strength;
 		this.frameParams[8] = 1.0F;
-		this.frameParams[9] = 0.0F;
+		// How far past the volume faces the shader may continue the edge colour before falling back to vanilla,
+		// as a fraction of the volume size. A hard stop there is visible as a ring of "uncolored" light.
+		this.frameParams[9] = 0.25F;
 		this.frameParams[10] = 0.0F;
 		this.frameParams[11] = 0.0F;
 	}
