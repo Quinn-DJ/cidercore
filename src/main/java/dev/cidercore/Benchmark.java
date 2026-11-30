@@ -29,6 +29,8 @@ public final class Benchmark {
     private static final int GALLERY_Z = SCENE_Z;
     private static final boolean GALLERY = Boolean.getBoolean("ciderlight.benchGallery");
     private static final boolean GLOW_ROOM = Boolean.getBoolean("ciderlight.benchGlowRoom");
+    private static final boolean GLOW_FAR = Boolean.getBoolean("ciderlight.benchGlowFar");
+    private static final int GLOW_FAR_X = SCENE_X + 4000;
     private static final int GLOW_ROOM_X = SCENE_X + 3000;
     private static final int GLOW_ROOM_Y = 200;
     private static final int GLOW_ROOM_Z = SCENE_Z;
@@ -137,6 +139,9 @@ public final class Benchmark {
         }
         if (GLOW_ROOM) {
             glowRoomTick(minecraft);
+        }
+        if (GLOW_FAR) {
+            glowFarTick(minecraft);
         }
         boolean sceneMode = Boolean.getBoolean("ciderlight.benchScene");
         if (sceneMode && ticksInWorld == SETTLE_TICKS / 2 && minecraft.getSingleplayerServer() != null) {
@@ -472,6 +477,58 @@ public final class Benchmark {
                 server.getCommands().performPrefixedCommand(source,
                     "tp @a " + galleryCameraX() + " " + (GALLERY_Y + 2) + " " + (GALLERY_Z - 4) + " "
                         + Integer.getInteger("ciderlight.benchYaw", 0) + " " + Integer.getInteger("ciderlight.benchPitch", 5));
+            });
+        }
+    }
+
+    /**
+     * -Dciderlight.benchGlowFar=true: a wall of coloured light sources about 94 blocks from the camera, to judge what
+     * the coarse far volume adds beyond the camera-local one. Same night/black-world setup as the glow room.
+     */
+    private static void glowFarTick(final Minecraft minecraft) {
+        MinecraftServer server = minecraft.getSingleplayerServer();
+        if (server == null || minecraft.player == null) {
+            return;
+        }
+        if (ticksInWorld == SETTLE_TICKS / 2) {
+            server.execute(() -> {
+                var source = server.createCommandSourceStack().withSuppressedOutput();
+                server.getCommands().performPrefixedCommand(source, "gamemode creative @a");
+                server.getCommands().performPrefixedCommand(source, "tp @a ~ ~ ~ -90 0");
+            });
+        }
+        if (ticksInWorld == SETTLE_TICKS + 5) {
+            server.execute(() -> {
+                var players = server.getPlayerList().getPlayers();
+                if (players.isEmpty()) {
+                    return;
+                }
+                // Build from where the player actually stands: the world's ground height is not known here (the
+                // benchmark also runs in superflat and on servers).
+                var feet = players.get(0).blockPosition();
+                int gx = feet.getX();
+                int gy = feet.getY();
+                int gz = feet.getZ();
+                var c = server.createCommandSourceStack().withSuppressedOutput();
+                String[] shell = {
+                    "time set 18000", "weather clear", "gamerule doDaylightCycle false", "gamerule advance_time false",
+                    "fill " + gx + " " + (gy - 2) + " " + (gz - 10) + " " + (gx + 100) + " " + (gy + 8) + " " + (gz + 10) + " air",
+                    "fill " + (gx + 2) + " " + (gy - 1) + " " + (gz - 6) + " " + (gx + 96) + " " + (gy - 1) + " " + (gz + 6) + " deepslate_tiles",
+                    "fill " + (gx + 96) + " " + gy + " " + (gz - 6) + " " + (gx + 96) + " " + (gy + 6) + " " + (gz + 6) + " deepslate_bricks",
+                    "tp @a " + (gx + 2.5) + " " + (gy + 2) + " " + (gz + 0.5) + " -90 0"
+                };
+                for (String command : shell) {
+                    server.getCommands().performPrefixedCommand(c, command);
+                }
+                String[] panes = {"red_stained_glass", "light_blue_stained_glass", "orange_stained_glass"};
+                for (int i = 0; i < panes.length; i++) {
+                    int z = gz - 3 + i * 3;
+                    server.getCommands().performPrefixedCommand(c, "setblock " + (gx + 95) + " " + (gy + 1) + " " + z + " " + panes[i]);
+                    server.getCommands().performPrefixedCommand(c, "setblock " + (gx + 96) + " " + (gy + 1) + " " + z + " glowstone");
+                    server.getCommands().performPrefixedCommand(c, "setblock " + (gx + 95) + " " + (gy + 3) + " " + z + " " + panes[i]);
+                    server.getCommands().performPrefixedCommand(c, "setblock " + (gx + 96) + " " + (gy + 3) + " " + z + " glowstone");
+                }
+                LOGGER.info("Ciderlight bench: built far glow wall at {} {} {} (94 blocks from the camera)", gx + 96, gy, gz);
             });
         }
     }

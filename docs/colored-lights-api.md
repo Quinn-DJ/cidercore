@@ -28,6 +28,8 @@ CidercoreApi.coloredLights() -> ColoredLights
 | `setVolumeSize(int x, int y, int z)` | Volume dimensions; rounded to multiples of 8 and clamped. Resizes live. |
 | `available()` | Feature enabled and a GPU volume is initialized. |
 | `textureHandle()` / `samplerHandle()` | 3D `RGBA16F` volume and clamp/linear sampler for the renderer. Do not release. |
+| `farTextureHandle()` | The coarse far volume (one texel per four blocks, 384×192×384 blocks), or 0. Same sampler. |
+| `farFrameParams()` | 12 floats for the far volume: origin-relative xyz, enabled, inverse size xyz, then the same fade/per-frame fields as `frameParams()`. |
 | `prepareFrame(Vec3 cameraPos, float partialTick)` | Called once per frame by the shader module before binding; updates sources and propagation. |
 | `frameParams()` | 12 floats: origin-relative xyz, enabled, inverse size xyz, strength, transmission, fade, reserved. |
 | `dynamicLights(Vec3 cameraPos, float[] out)` | Up to 8 dynamic point lights: held torches/lanterns (both hands), dropped glowing items, burning and glowing entities. 7 floats each (world xyz, rgb, intensity). |
@@ -52,6 +54,15 @@ doc describes), so a colored light never double-counts brightness.
 - A shader module calls `setEnabled`/`setStrength`/`setIterations`/`setVolumeSize` each frame from its settings; the
   core only acts when a value changes. Nothing runs unless a module calls `prepareFrame`, so a core-only
   installation pays nothing.
+
+## Far volume
+
+The near volume is camera-local by design: `prepareFrame` only sees the blocks around the player, so a lit niche 100
+blocks away would keep vanilla's warm light. The core therefore keeps a world-space index of light sources (built from
+the loaded chunks, palette-filtered, updated on chunk loads and block changes) and maintains a second, coarse volume
+from it: one texel per four blocks, 384×192×384 blocks, propagated 16 steps, no material. A shader module samples it
+where the near volume has no data; the vanilla block-light term still gates the tint, so far light does not bleed onto
+surfaces that are dark. `-Dciderglow.far=false` disables it for A/B runs.
 
 ## Binding contract for a shader module
 

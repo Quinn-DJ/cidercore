@@ -22,6 +22,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -107,11 +108,43 @@ public final class ColoredLightsService implements ColoredLights {
 	private long materialPipeline;
 	private long propagatePipeline;
 
+	private @Nullable ClientLevel sourceLevel;
 	private boolean featureEnabled = true;
 	private boolean gpuReady;
 	private volatile boolean volumeDirty = true;
 	/** Materials changed since the last upload/voxelize pass (sources alone do not need it). */
 	private boolean materialDirty = true;
+	/** Every light source of the loaded chunks, for the coarse far volume beyond the camera-local one. */
+	private final ColoredLightSources sources = new ColoredLightSources();
+	/**
+	 * Far volume: one texel per 4 blocks, covering the render distance around the camera. Coarser than the near
+	 * volume (lights 4–7 blocks apart stay distinct, which is what a lit corridor needs) but small enough to rebuild
+	 * occasionally: 96×48×96 texels cover 384×192×384 blocks.
+	 */
+	private static final int FAR_TEXEL = 4;
+	private static final int FAR_SIZE_X = 96;
+	private static final int FAR_SIZE_Y = 48;
+	private static final int FAR_SIZE_Z = 96;
+	private static final int FAR_STEPS = 16;
+	private static final int FAR_STEP = 32;
+	private long farSourceTexture;
+	private long farPing;
+	private long farPong;
+	private long farFinal;
+	private long farSourceBuffer;
+	private long farSourceContents;
+	private long farSplatPipeline;
+	private long farPropagatePipeline;
+	private int farCenterX = Integer.MIN_VALUE;
+	private int farCenterY = Integer.MIN_VALUE;
+	private int farCenterZ = Integer.MIN_VALUE;
+	private boolean farDirty = true;
+	/** Frames until the far volume may be rebuilt again: chunk scans mark it dirty in bursts. */
+	private int farCooldown;
+	private final float[] farParams = new float[12];
+	private final float[] farSourceScratch = new float[MAX_SOURCES * SOURCE_FLOATS];
+	private final MemorySegment farCountSegment = Arena.global().allocate(Integer.BYTES, Integer.BYTES);
+
 	/** Per-16³-section material/source cache, keyed by SectionPos.asLong; only stale sections are rebuilt. */
 	private final Long2ObjectOpenHashMap<Section> sections = new Long2ObjectOpenHashMap<>();
 	private @Nullable ClientLevel cachedLevel;
@@ -123,6 +156,8 @@ public final class ColoredLightsService implements ColoredLights {
 	/** Frames until the dynamic sources are recomputed (block sources only change with their section). */
 	private int sourceTimer;
 	private int lastCachedSections;
+	private int lastFarSources;
+	private long farRebuildNanos;
 	private long debugBlockChanges;
 	private long debugUnknownSections;
 	private int originX;
@@ -283,6 +318,19 @@ public final class ColoredLightsService implements ColoredLights {
 		return this.finalTexture;
 	}
 
+	/** -Dciderglow.far=false drops the far volume (A/B runs, or a GPU that dislikes the extra volume). */
+	private static final boolean FAR_ENABLED = !"false".equals(System.getProperty("ciderglow.far"));
+
+	@Override
+	public long farTextureHandle() {
+		return FAR_ENABLED ? this.farFinal : 0L;
+	}
+
+	@Override
+	public float[] farFrameParams() {
+		return this.farParams;
+	}
+
 	@Override
 	public long samplerHandle() {
 		return this.sampler;
@@ -376,6 +424,23 @@ public final class ColoredLightsService implements ColoredLights {
 		return count;
 	}
 
+	/** The source a block emits for the world index, or false when no rule matches. */
+	private boolean sourceRule(final BlockState state, final int emission, final float[] out) {
+		Rule rule = ruleFor(state);
+		if (rule == null) {
+			return false;
+		}
+		float strength = (emission / 15.0F) * rule.strength;
+		if (strength <= 0.0F) {
+			return false;
+		}
+		out[0] = rule.color.r();
+		out[1] = rule.color.g();
+		out[2] = rule.color.b();
+		out[3] = strength;
+		return true;
+	}
+
 	private static int itemEmission(final ItemStack stack) {
 		if (stack.getItem() instanceof BlockItem blockItem) {
 			return blockItem.getBlock().defaultBlockState().getLightEmission();
@@ -421,6 +486,17 @@ public final class ColoredLightsService implements ColoredLights {
 			return;
 		}
 		ensureDefaults();
+		if (level != this.sourceLevel) {
+			this.sourceLevel = level;
+			this.sources.clear();
+			this.farDirty = true;
+			// The chunk hooks enqueue chunks as they arrive; chunks that were already loaded get one sweep here.
+			enqueueLoadedChunks(level, cameraPos);
+		}
+		// Sources for the far volume are indexed a few chunks per frame so a join never scans the whole world at once.
+		if (this.sources.scanQueued(level, 2, this::sourceRule) > 0) {
+			this.farDirty = true;
+		}
 
 		int cameraX = (int)Math.floor(cameraPos.x);
 		int cameraY = (int)Math.floor(cameraPos.y);
@@ -470,6 +546,30 @@ public final class ColoredLightsService implements ColoredLights {
 				this.debugCpuNanos += System.nanoTime() - start;
 			}
 		}
+		// The far volume is coarse and only re-centred when the camera has moved a good part of a tile: rebuilding it
+		// costs one splat plus FAR_STEPS coarse propagations, not a per-frame cost.
+		if (this.farCooldown > 0) {
+			this.farCooldown--;
+		}
+		boolean farMoved = Math.abs(cameraX - this.farCenterX) > FAR_STEP / 2
+			|| Math.abs(cameraY - this.farCenterY) > FAR_STEP / 2 || Math.abs(cameraZ - this.farCenterZ) > FAR_STEP / 2;
+		if (FAR_ENABLED && (farMoved || (this.farDirty && this.farCooldown == 0))) {
+			rebuildFar(cameraPos);
+			this.farCooldown = 8;
+		}
+		this.farParams[0] = (float)(this.farCenterX - this.farSizeOffsetX()) - (float)cameraPos.x;
+		this.farParams[1] = (float)(this.farCenterY - this.farSizeOffsetY()) - (float)cameraPos.y;
+		this.farParams[2] = (float)(this.farCenterZ - this.farSizeOffsetZ()) - (float)cameraPos.z;
+		this.farParams[3] = this.farFinal != 0L ? 1.0F : 0.0F;
+		this.farParams[4] = 1.0F / (FAR_SIZE_X * FAR_TEXEL);
+		this.farParams[5] = 1.0F / (FAR_SIZE_Y * FAR_TEXEL);
+		this.farParams[6] = 1.0F / (FAR_SIZE_Z * FAR_TEXEL);
+		this.farParams[7] = 0.0F;
+		this.farParams[8] = 1.0F;
+		// How far past the far volume's faces its edge colour is continued, as a fraction of its size.
+		this.farParams[9] = 0.25F;
+		this.farParams[10] = 0.0F;
+		this.farParams[11] = 0.0F;
 		if (DEBUG) {
 			debugTick();
 		}
@@ -493,6 +593,124 @@ public final class ColoredLightsService implements ColoredLights {
 		this.frameParams[11] = 0.0F;
 	}
 
+	private int farSizeOffsetX() {
+		return FAR_SIZE_X * FAR_TEXEL / 2;
+	}
+
+	private int farSizeOffsetY() {
+		return FAR_SIZE_Y * FAR_TEXEL / 2;
+	}
+
+	private int farSizeOffsetZ() {
+		return FAR_SIZE_Z * FAR_TEXEL / 2;
+	}
+
+	/** Queues the loaded chunks around the camera once, for worlds that were already running when we attached. */
+	private void enqueueLoadedChunks(final ClientLevel level, final Vec3 cameraPos) {
+		int chunks = Minecraft.getInstance().options.renderDistance().get();
+		int centerX = (int)Math.floor(cameraPos.x) >> 4;
+		int centerZ = (int)Math.floor(cameraPos.z) >> 4;
+		for (int dx = -chunks; dx <= chunks; dx++) {
+			for (int dz = -chunks; dz <= chunks; dz++) {
+				this.sources.chunkLoaded(centerX + dx, centerZ + dz);
+			}
+		}
+	}
+
+	/**
+	 * Rebuilds the coarse far volume: sources from the world index splatted at one texel per eight blocks, then a
+	 * short propagation. No material: distant light is allowed through, and the shader still gates the tint on the
+	 * surface having vanilla block light, which keeps it off the far side of walls.
+	 */
+	private void rebuildFar(final Vec3 cameraPos) {
+		if (this.farSourceTexture == 0L || this.farSourceBuffer == 0L) {
+			return;
+		}
+		this.farDirty = false;
+		this.farCenterX = Math.round((float)cameraPos.x / FAR_STEP) * FAR_STEP;
+		this.farCenterY = Math.round((float)cameraPos.y / FAR_STEP) * FAR_STEP;
+		this.farCenterZ = Math.round((float)cameraPos.z / FAR_STEP) * FAR_STEP;
+		int originX = this.farCenterX - farSizeOffsetX();
+		int originY = this.farCenterY - farSizeOffsetY();
+		int originZ = this.farCenterZ - farSizeOffsetZ();
+		long rebuildStart = DEBUG ? System.nanoTime() : 0L;
+		int count = this.sources.collect(originX, originY, originZ, originX + FAR_SIZE_X * FAR_TEXEL,
+			originY + FAR_SIZE_Y * FAR_TEXEL, originZ + FAR_SIZE_Z * FAR_TEXEL, this.farSourceScratch, MAX_SOURCES);
+		this.lastFarSources = count;
+		if (DEBUG) {
+			LOGGER.info("Cidercore colored lights: far rebuild, {} sources, box {} {} {} .. +{}, texel {}", count,
+				originX, originY, originZ, FAR_SIZE_X * FAR_TEXEL, this.farFinal);
+		}
+		if (DEBUG) {
+			this.farRebuildNanos += System.nanoTime() - rebuildStart;
+		}
+		for (int i = 0; i < count; i++) {
+			int base = i * SOURCE_FLOATS;
+			long offset = this.farSourceContents + (long)base * Float.BYTES;
+			org.lwjgl.system.MemoryUtil.memPutFloat(offset, (this.farSourceScratch[base] - originX) / FAR_TEXEL);
+			org.lwjgl.system.MemoryUtil.memPutFloat(offset + 4, (this.farSourceScratch[base + 1] - originY) / FAR_TEXEL);
+			org.lwjgl.system.MemoryUtil.memPutFloat(offset + 8, (this.farSourceScratch[base + 2] - originZ) / FAR_TEXEL);
+			org.lwjgl.system.MemoryUtil.memPutFloat(offset + 12, this.farSourceScratch[base + 3]);
+			org.lwjgl.system.MemoryUtil.memPutFloat(offset + 16, this.farSourceScratch[base + 4]);
+			org.lwjgl.system.MemoryUtil.memPutFloat(offset + 20, this.farSourceScratch[base + 5]);
+			org.lwjgl.system.MemoryUtil.memPutFloat(offset + 24, this.farSourceScratch[base + 6]);
+			org.lwjgl.system.MemoryUtil.memPutFloat(offset + 28, 0.0F);
+		}
+		long frame = this.device.currentFrame();
+		if (frame == 0L) {
+			return;
+		}
+		long enc = MetalNative.computeBegin(frame);
+		if (enc == 0L) {
+			return;
+		}
+		try {
+			MetalNative.computeSetPipeline(enc, this.clearPipeline);
+			for (long texture : new long[]{this.farSourceTexture, this.farPing, this.farPong}) {
+				MetalNative.computeSetTexture(enc, 0, texture);
+				MetalNative.computeDispatch(enc, farGroupsX(), farGroupsY(), farGroupsZ(), THREADS_X, THREADS_Y, THREADS_Z);
+			}
+			MetalNative.computeBarrier(enc);
+			MetalNative.computeSetPipeline(enc, this.farSplatPipeline);
+			MetalNative.computeSetTexture(enc, 0, this.farSourceTexture);
+			MetalNative.computeSetBuffer(enc, 1, this.farSourceBuffer, 0L);
+			this.farCountSegment.set(ValueLayout.JAVA_INT, 0L, count);
+			MetalNative.computeSetBytes(enc, 2, this.farCountSegment, Integer.BYTES);
+			MetalNative.computeDispatch(enc, Math.max(1, (count + 63) / 64), 1, 1, 64, 1, 1);
+			MetalNative.computeBarrier(enc);
+			long current = this.farPing;
+			long next = this.farPong;
+			this.decaySegment.set(ValueLayout.JAVA_FLOAT, 0L, 0.93F);
+			for (int i = 0; i < FAR_STEPS; i++) {
+				MetalNative.computeSetPipeline(enc, this.farPropagatePipeline);
+				MetalNative.computeSetTexture(enc, 0, this.farSourceTexture);
+				MetalNative.computeSetTexture(enc, 1, current);
+				MetalNative.computeSetTexture(enc, 2, next);
+				MetalNative.computeSetBytes(enc, 4, this.decaySegment, Float.BYTES);
+				MetalNative.computeDispatch(enc, farGroupsX(), farGroupsY(), farGroupsZ(), THREADS_X, THREADS_Y, THREADS_Z);
+				MetalNative.computeBarrier(enc);
+				long swap = current;
+				current = next;
+				next = swap;
+			}
+			this.farFinal = current;
+		} finally {
+			MetalNative.computeEnd(enc);
+		}
+	}
+
+	private int farGroupsX() {
+		return (FAR_SIZE_X + THREADS_X - 1) / THREADS_X;
+	}
+
+	private int farGroupsY() {
+		return (FAR_SIZE_Y + THREADS_Y - 1) / THREADS_Y;
+	}
+
+	private int farGroupsZ() {
+		return (FAR_SIZE_Z + THREADS_Z - 1) / THREADS_Z;
+	}
+
 	private void debugTick() {
 		long now = System.nanoTime();
 		if (this.debugStartNanos == 0L) {
@@ -505,17 +723,20 @@ public final class ColoredLightsService implements ColoredLights {
 		double seconds = (now - this.debugStartNanos) / 1.0e9;
 		double frames = Math.max(1, this.debugFrames);
 		LOGGER.info("Cidercore colored lights: volume {}x{}x{}, origin {}, {}, {}, sources {}, steps {}, "
-				+ "scan CPU {} ms/frame ({} cached sections), propagation CPU {} ms/frame, block changes {} ({} outside cached sections), frames {}",
+				+ "scan CPU {} ms/frame ({} cached sections), propagation CPU {} ms/frame, block changes {} ({} outside cached sections), "
+				+ "sources indexed {} sections / {} queues / {} far, far rebuild {} ms/frame, frames {}",
 			this.sizeX, this.sizeY, this.sizeZ, this.originX, this.originY, this.originZ, this.sourceCount, this.propagationSteps,
 			String.format(java.util.Locale.ROOT, "%.3f", this.debugScanNanos / 1.0e6 / frames), this.debugCachedSections,
 			String.format(java.util.Locale.ROOT, "%.3f", this.debugCpuNanos / 1.0e6 / frames),
-			this.debugBlockChanges, this.debugUnknownSections, this.debugFrames);
+			this.debugBlockChanges, this.debugUnknownSections, this.sources.sectionCount(), this.sources.queued(), this.lastFarSources,
+			String.format(java.util.Locale.ROOT, "%.3f", this.farRebuildNanos / 1.0e6 / frames), this.debugFrames);
 		this.debugStartNanos = now;
 		this.debugCpuNanos = 0L;
 		this.debugScanNanos = 0L;
 		this.debugCachedSections = 0L;
 		this.debugBlockChanges = 0L;
 		this.debugUnknownSections = 0L;
+		this.farRebuildNanos = 0L;
 		this.debugFrames = 0;
 	}
 
@@ -1061,9 +1282,18 @@ public final class ColoredLightsService implements ColoredLights {
 		this.splatPipeline = MetalNative.computePipelineCreate(ctx, this.library, "splat_sources", "colored light splat");
 		this.materialPipeline = MetalNative.computePipelineCreate(ctx, this.library, "voxelize_material", "colored light material");
 		this.propagatePipeline = MetalNative.computePipelineCreate(ctx, this.library, "propagate", "colored light propagate");
+		this.farSplatPipeline = MetalNative.computePipelineCreate(ctx, this.library, "splat_sources", "colored light far splat");
+		this.farPropagatePipeline = MetalNative.computePipelineCreate(ctx, this.library, "propagate_open", "colored light far propagate");
+		this.farSourceTexture = MetalNative.texture3DCreate(ctx, FORMAT, FAR_SIZE_X, FAR_SIZE_Y, FAR_SIZE_Z, 1, 0);
+		this.farPing = MetalNative.texture3DCreate(ctx, FORMAT, FAR_SIZE_X, FAR_SIZE_Y, FAR_SIZE_Z, 1, 0);
+		this.farPong = MetalNative.texture3DCreate(ctx, FORMAT, FAR_SIZE_X, FAR_SIZE_Y, FAR_SIZE_Z, 1, 0);
+		this.farSourceBuffer = MetalNative.bufferCreate(ctx, (long)MAX_SOURCES * SOURCE_FLOATS * Float.BYTES, false);
+		this.farSourceContents = MetalNative.bufferContents(this.farSourceBuffer);
 		if (this.sourceTexture == 0L || this.pingTexture == 0L || this.pongTexture == 0L || this.materialTexture == 0L
 			|| this.sampler == 0L || this.sourceBuffer == 0L || this.materialBuffer == 0L || this.clearPipeline == 0L
-			|| this.splatPipeline == 0L || this.materialPipeline == 0L || this.propagatePipeline == 0L) {
+			|| this.splatPipeline == 0L || this.materialPipeline == 0L || this.propagatePipeline == 0L
+			|| this.farSourceTexture == 0L || this.farPing == 0L || this.farPong == 0L || this.farSourceBuffer == 0L
+			|| this.farSplatPipeline == 0L || this.farPropagatePipeline == 0L) {
 			detach();
 			this.gpuReady = false;
 			return;
@@ -1094,6 +1324,12 @@ public final class ColoredLightsService implements ColoredLights {
 		long oldSplat = this.splatPipeline;
 		long oldMaterial = this.materialPipeline;
 		long oldPropagate = this.propagatePipeline;
+		long oldFarSource = this.farSourceTexture;
+		long oldFarPing = this.farPing;
+		long oldFarPong = this.farPong;
+		long oldFarBuffer = this.farSourceBuffer;
+		long oldFarSplat = this.farSplatPipeline;
+		long oldFarPropagate = this.farPropagatePipeline;
 
 		this.gpuReady = false;
 		this.finalTexture = 0L;
@@ -1109,6 +1345,15 @@ public final class ColoredLightsService implements ColoredLights {
 		this.splatPipeline = 0L;
 		this.materialPipeline = 0L;
 		this.propagatePipeline = 0L;
+		this.farSourceTexture = 0L;
+		this.farPing = 0L;
+		this.farPong = 0L;
+		this.farFinal = 0L;
+		this.farSourceBuffer = 0L;
+		this.farSourceContents = 0L;
+		this.farSplatPipeline = 0L;
+		this.farPropagatePipeline = 0L;
+		this.farDirty = true;
 
 		if (deferred && this.device != null) {
 			this.device.releaseAfterSubmit(() -> {
@@ -1124,6 +1369,12 @@ public final class ColoredLightsService implements ColoredLights {
 				release(oldSplat);
 				release(oldMaterial);
 				release(oldPropagate);
+				release(oldFarSource);
+				release(oldFarPing);
+				release(oldFarPong);
+				release(oldFarBuffer);
+				release(oldFarSplat);
+				release(oldFarPropagate);
 			});
 		} else {
 			release(oldSource);
@@ -1138,6 +1389,12 @@ public final class ColoredLightsService implements ColoredLights {
 			release(oldSplat);
 			release(oldMaterial);
 			release(oldPropagate);
+			release(oldFarSource);
+			release(oldFarPing);
+			release(oldFarPong);
+			release(oldFarBuffer);
+			release(oldFarSplat);
+			release(oldFarPropagate);
 		}
 	}
 
@@ -1251,6 +1508,15 @@ public final class ColoredLightsService implements ColoredLights {
 		}
 		service.debugBlockChanges++;
 		section.revision++;
+		ClientLevel level = Minecraft.getInstance().level;
+		if (level != null) {
+			LevelChunk chunk = level.getChunk(pos.getX() >> 4, pos.getZ() >> 4);
+			int sectionIndex = level.getSectionIndex(pos.getY());
+			if (chunk != null && sectionIndex >= 0) {
+				service.sources.blockChanged(chunk, sectionIndex, SectionPos.blockToSectionCoord(pos.getY()), service::sourceRule);
+				service.farDirty = true;
+			}
+		}
 		if (pos.getX() >= service.originX && pos.getX() < service.originX + service.sizeX
 			&& pos.getY() >= service.originY && pos.getY() < service.originY + service.sizeY
 			&& pos.getZ() >= service.originZ && pos.getZ() < service.originZ + service.sizeZ) {
@@ -1258,15 +1524,23 @@ public final class ColoredLightsService implements ColoredLights {
 		}
 	}
 
-	/** A chunk was (re)received or dropped: its cached sections no longer describe the world. */
+	/** A chunk was (re)received: its cached sections no longer describe the world, and its sources are re-indexed. */
 	public static void onChunkReplaced(final int chunkX, final int chunkZ) {
 		ColoredLightsService service = INSTANCE;
-		if (service.sections.isEmpty()) {
-			return;
-		}
 		service.sections.long2ObjectEntrySet().removeIf(entry -> SectionPos.x(entry.getLongKey()) == chunkX
 			&& SectionPos.z(entry.getLongKey()) == chunkZ);
+		service.sources.chunkLoaded(chunkX, chunkZ);
 		service.volumeDirty = true;
+		service.farDirty = true;
+	}
+
+	/** A chunk was unloaded: drop its cached sections and its indexed sources. */
+	public static void onChunkDropped(final int chunkX, final int chunkZ) {
+		ColoredLightsService service = INSTANCE;
+		service.sections.long2ObjectEntrySet().removeIf(entry -> SectionPos.x(entry.getLongKey()) == chunkX
+			&& SectionPos.z(entry.getLongKey()) == chunkZ);
+		service.sources.chunkDropped(chunkX, chunkZ);
+		service.farDirty = true;
 	}
 
 	public static void detachCurrent() {
@@ -1331,6 +1605,30 @@ public final class ColoredLightsService implements ColoredLights {
 		    if (gid.x >= (uint)w || gid.y >= (uint)h || gid.z >= (uint)d) return;
 		    uint index = (gid.y * (uint)d + gid.z) * (uint)w + gid.x;
 		    dst.write(material[index], gid);
+		}
+
+		kernel void propagate_open(texture3d<float, access::read> source [[texture(0)]],
+		                           texture3d<float, access::read> current [[texture(1)]],
+		                           texture3d<float, access::write> next [[texture(2)]],
+		                           constant float &decay [[buffer(4)]],
+		                           uint3 gid [[thread_position_in_grid]]) {
+		    int w = (int)source.get_width(), h = (int)source.get_height(), d = (int)source.get_depth();
+		    if (gid.x >= (uint)w || gid.y >= (uint)h || gid.z >= (uint)d) return;
+		    float4 src = source.read(gid);
+		    float4 best = src;
+		    float bestLum = luminance(src.rgb);
+		    const int3 offs[6] = {int3(1,0,0), int3(-1,0,0), int3(0,1,0), int3(0,-1,0), int3(0,0,1), int3(0,0,-1)};
+		    for (int i = 0; i < 6; i++) {
+		        int3 q = int3(gid) + offs[i];
+		        if (q.x < 0 || q.y < 0 || q.z < 0 || q.x >= w || q.y >= h || q.z >= d) continue;
+		        float4 c = current.read(uint3(q)) * decay;
+		        float lum = luminance(c.rgb);
+		        if (lum > bestLum) {
+		            bestLum = lum;
+		            best = c;
+		        }
+		    }
+		    next.write(best, gid);
 		}
 
 		kernel void propagate(texture3d<float, access::read> source [[texture(0)]],

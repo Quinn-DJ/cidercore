@@ -28,6 +28,6 @@ abstract class ClientChunkCacheMixin {
 
 	@Inject(method = "drop", at = @At("HEAD"))
 	private void cidercore$coloredLightChunkDropped(final ChunkPos pos, final CallbackInfo ci) {
-		ColoredLightsService.onChunkReplaced(pos.x(), pos.z());
+		ColoredLightsService.onChunkDropped(pos.x(), pos.z());
 	}
 }

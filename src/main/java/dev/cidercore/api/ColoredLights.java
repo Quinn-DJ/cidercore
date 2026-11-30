@@ -41,6 +41,18 @@ public interface ColoredLights {
 	/** The 3D volume texture handle, or 0 when unavailable. */
 	long textureHandle();
 
+	/**
+	 * The coarse far volume (one texel per eight blocks, covering the loaded world), or 0 when unavailable. A shader
+	 * module samples it for surfaces outside the camera-local volume so colour does not stop at the volume's edge.
+	 */
+	long farTextureHandle();
+
+	/**
+	 * Far volume frame values: origin relative to the camera (xyz), enabled (w), inverse size (xyz), unused. Same
+	 * scale and fade semantics as {@link #frameParams()}.
+	 */
+	float[] farFrameParams();
+
 	/** A clamp/linear sampler for the volume, or 0 when unavailable. */
 	long samplerHandle();
 
