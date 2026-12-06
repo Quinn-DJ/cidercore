@@ -39,6 +39,7 @@ public final class SectionTestScene {
 	private static final int VERTEX_BYTES = 4 * VERTEX_STRIDE;
 	private static final int INDEX_BYTES = 6 * 4;
 
+	private static final int SPACING = 32;
 	private final int targetSections;
 	private final boolean screenshot;
 	private final int side;
@@ -48,6 +49,7 @@ public final class SectionTestScene {
 	private boolean built;
 	private boolean teleported;
 	private boolean shot;
+	private final boolean culling = !"false".equals(System.getProperty("cidercore.sectionTest.cull", "true"));
 	private boolean summaryLogged;
 	private int frame;
 	private final long[] buildNanos = new long[256];
@@ -64,7 +66,7 @@ public final class SectionTestScene {
 	public static void register(final int sections, final boolean screenshot) {
 		SectionTestScene scene = new SectionTestScene(sections, screenshot);
 		CidercoreApi.frameStages().register(FrameStage.Hook.BEFORE_FRAME, 100, context -> scene.beforeFrame());
-		CidercoreApi.frameStages().register(FrameStage.Hook.AFTER_OPAQUE, 100, context -> scene.afterOpaque(context.renderPass()));
+		CidercoreApi.frameStages().register(FrameStage.Hook.AFTER_OPAQUE, 100, context -> scene.afterOpaque(context.renderPass(), context.levelRenderState()));
 		LOGGER.info("Cidercore: section test scene queued ({} sections, {}×{} grid, shot={})", sections, scene.side, scene.side, screenshot);
 	}
 
@@ -87,7 +89,7 @@ public final class SectionTestScene {
 					}
 					ServerPlayer player = server.getPlayerList().getPlayers().get(0);
 					player.setGameMode(GameType.SPECTATOR);
-					double z = -(this.side * 8.0) / 2.0 - 250.0;
+					double z = -(this.side * (double) SPACING) / 2.0 - 250.0;
 					player.teleportTo(server.overworld(), 0.5D, 360.0D, z, Set.of(), 0.0F, 20.0F, false);
 					LOGGER.info("Cidercore: section test camera at 0.5,360,{}", z);
 				});
@@ -111,8 +113,8 @@ public final class SectionTestScene {
 		ByteBuffer indices = ByteBuffer.allocateDirect(INDEX_BYTES).order(ByteOrder.nativeOrder());
 		int built = 0;
 		for (int i = 0; i < this.targetSections; i++) {
-			int x = (i % this.side) * 8 - this.side * 4;
-			int z = (i / this.side) * 8 - this.side * 4;
+			int x = (i % this.side) * SPACING - this.side * (SPACING / 2);
+			int z = (i / this.side) * SPACING - this.side * (SPACING / 2);
 			int y = 240; // flat field: sections must tile without gaps, so a missing or misplaced one is obvious
 			SectionBuffer buffer = arena.allocate(VERTEX_STRIDE, VERTEX_BYTES, INDEX_BYTES);
 			if (buffer == null) {
@@ -144,8 +146,8 @@ public final class SectionTestScene {
 		int g = (index / 3) % 2 == 0 ? 140 : 90;
 		int b = 60;
 		for (int corner = 0; corner < 4; corner++) {
-			int px = (corner == 1 || corner == 2) ? 8 : 0;
-			int pz = (corner >= 2) ? 8 : 0;
+			int px = (corner == 1 || corner == 2) ? SPACING : 0;
+			int pz = (corner >= 2) ? SPACING : 0;
 			buffer.putFloat((float) px);
 			buffer.putFloat(0.0F);
 			buffer.putFloat((float) pz);
@@ -161,15 +163,25 @@ public final class SectionTestScene {
 		indices.putInt(0).putInt(3).putInt(2);
 	}
 
-	private void afterOpaque(final com.mojang.renderpearl.api.commands.RenderPass pass) {
+	private void afterOpaque(final com.mojang.renderpearl.api.commands.RenderPass pass, final net.minecraft.client.renderer.state.level.LevelRenderState levelRenderState) {
 		SectionRenderer sectionRenderer = this.renderer;
 		if (sectionRenderer == null || !this.built) {
 			return;
 		}
 		SectionDrawList list = sectionRenderer.list();
 		list.clear();
+		if (this.culling) {
+			list.camera(levelRenderState);
+		}
 		for (int i = 0; i < this.buffers.length; i++) {
-			list.add(this.buffers[i], i % 3, this.positions[i * 3], this.positions[i * 3 + 1], this.positions[i * 3 + 2], 1.0F);
+			int x = this.positions[i * 3];
+			int y = this.positions[i * 3 + 1];
+			int z = this.positions[i * 3 + 2];
+			if (this.culling) {
+				list.addCulled(this.buffers[i], i % 3, x, y, z, SPACING, 1.0F, Float.MAX_VALUE);
+			} else {
+				list.add(this.buffers[i], i % 3, x, y, z, 1.0F);
+			}
 		}
 		sectionRenderer.draw(pass);
 		this.frame++;
@@ -179,8 +191,8 @@ public final class SectionTestScene {
 			this.buildNanos[this.samples++] = stats.buildNanos();
 		}
 		if (this.frame % 60 == 0) {
-			LOGGER.info("Cidercore: section test frame {} — {} sections, {} groups, {} commands, build {} µs, drawn {} MB",
-				this.frame, stats.sections(), stats.groups(), stats.commands(), micros(stats.buildNanos() / 1000.0), megabytes(stats.drawnBytes()));
+			LOGGER.info("Cidercore: section test frame {} — submitted {}, culled {}, {} groups, build {} µs, drawn {} MB",
+				this.frame, stats.sections(), stats.culled(), stats.groups(), micros(stats.buildMicros()), megabytes(stats.drawnBytes()));
 		}
 		if (this.frame == 180 && !this.summaryLogged) {
 			this.summaryLogged = true;
@@ -223,7 +235,8 @@ public final class SectionTestScene {
 		long p50 = sorted[this.samples / 2];
 		long p95 = sorted[Math.min(this.samples - 1, (int) (this.samples * 0.95))];
 		long max = sorted[this.samples - 1];
-		LOGGER.info("Cidercore: section test summary — {} sections, build p50 {} µs, p95 {} µs, max {} µs, drawn {} MB",
-			this.buffers.length, micros(p50 / 1.0e3), micros(p95 / 1.0e3), micros(max / 1.0e3), megabytes(this.lastDrawnBytes));
+		SectionStats stats = this.renderer.list().stats();
+		LOGGER.info("Cidercore: section test summary — {} sections total, submitted {}, culled {}, build p50 {} µs, p95 {} µs, max {} µs, drawn {} MB",
+			this.buffers.length, stats.sections(), stats.culled(), micros(p50 / 1.0e3), micros(p95 / 1.0e3), micros(max / 1.0e3), megabytes(this.lastDrawnBytes));
 	}
 }

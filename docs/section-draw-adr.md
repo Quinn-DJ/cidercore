@@ -1,6 +1,6 @@
 # Section drawing ADR — core-side section draw list (API v3)
 
-Status: **decided 2026-12-06; Phase 1 implemented and validated** (cidercore `0.4.0` / `API_VERSION=3`).
+Status: **decided 2026-12-06; Phase 1 and Phase 2 implemented and validated** (cidercore `0.4.0` / `API_VERSION=3`).
 Consumers: `vista` (LOD terrain) and any module that draws many small, independently-placed geometry chunks.
 
 ---
@@ -66,7 +66,12 @@ public interface SectionArena {
 
 public interface SectionDrawList {
     void clear();
+    void camera(LevelRenderState state);              // Phase 2: vanilla cull frustum + position
     void add(SectionBuffer section, int group, int x, int y, int z, float visibility);
+    boolean addCulled(SectionBuffer section, int group, int x, int y, int z,
+                      float size, float visibility, float maxDistance);          // Phase 2
+    int addCulled(SectionBuffer[] byLod, int group, int x, int y, int z,
+                  float size, float visibility, float[] maxDistancePerLod);     // Phase 2: LOD pick
     SectionStats stats();
 }
 
@@ -87,6 +92,10 @@ Capability: `CAPABILITY_SECTION_DRAW`, version `API_VERSION = 3`.
 * **Pipeline ownership**: `draw` does **not** set a pipeline or uniforms. The caller sets its pipeline (whose vertex
   format must declare slot 1 as per-instance with the record above) before calling `draw`. The core section API only
   owns buffers, packing and submission.
+* **Culling (Phase 2)**: `addCulled` tests the section's cube of edge `size` against vanilla's prepared
+  `CameraRenderState.cullFrustum` and the caller's distance budget, picking the LOD level whose `maxDistancePerLod`
+  covers the section. `camera(...)` must be called after `clear()`; without a frame frustum the call degrades to
+  distance-only culling and logs once.
 * **Threads**: `draw` and `clear`/`add` are render-thread only. `upload`/`free` may run on the render thread between
   frames (not inside a render pass).
 
@@ -140,7 +149,21 @@ The flat 32×32 / 100×100 checkerboard fields tile without gaps, seams or Z-fig
 `docs/screenshots/vista/phase1/README.md` (in the umbrella workspace).
 
 Headless tests cover the allocator (alignment, coalescing, exhaustion), the record packing (instance 16 B, command
-20 B) and the draw-list grouping; `:cidercore:build` is green.
+20 B), the draw-list grouping and the culling (frustum behind-camera, distance budget, LOD pick); `:cidercore:build` is
+green.
+
+### Phase 2 — culling and stats
+
+`clear()` → `draw()` is now timed as one build phase; `SectionStats` carries `culled`. Same 10k scene, spread over
+3200×3200 with the camera at the south edge:
+
+| Mode | submitted | culled | groups | build p50 | p95 | drawn |
+| --- | --- | --- | --- | --- | --- | --- |
+| no culling | 10000 | 0 | 3 | 325 µs | 436 µs | 1.30 MB |
+| culling | 4992 | 5008 | 3 | 202 µs | 492 µs | 0.65 MB |
+
+Culling halves the submitted set at 3 draws and lowers the build p50 (the frustum/distance tests are cheaper than
+packing the extra 5k commands). Evidence: `docs/screenshots/vista/phase2/README.md` in the umbrella workspace.
 
 ## 8. Risks
 

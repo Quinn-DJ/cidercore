@@ -11,6 +11,10 @@
   slot 1, so a module pipeline can bind it exactly like the vanilla terrain pipeline.
 - New types in `dev.cidercore.api.section`: `SectionRenderer`, `SectionArena`, `SectionBuffer`, `SectionDrawList`,
   `SectionStats`. New capability `CAPABILITY_SECTION_DRAW`.
+- **Section culling and stats (API v3, Phase 2).** `SectionDrawList.camera(LevelRenderState)` takes vanilla's cull
+  frustum; `addCulled` frustum- and distance-culls one section (returning the picked LOD index for the multi-level
+  variant) and `SectionStats` now carries `culled`. `-Dcidercore.sectionStats=true` logs
+  `submitted/culled/groups/commands/build/drawn` every 120 frames.
 - Dev-only harness `-Dcidercore.sectionTest=N` (`dev.cidercore.debug.SectionTestScene`) that draws N synthetic
   sections with the vanilla terrain pipeline; `-Dcidercore.sectionTest.shot=true` requests a screenshot and exits.
 

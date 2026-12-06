@@ -26,6 +26,7 @@ import org.slf4j.LoggerFactory;
  */
 public final class MetalSectionRenderer implements SectionRenderer {
 	private static final Logger LOGGER = LoggerFactory.getLogger("cidercore");
+	private static final boolean STATS_ENABLED = Boolean.getBoolean("cidercore.sectionStats");
 	private static final int MAX_GROUPS = MetalSectionDrawList.MAX_GROUPS;
 	private static @Nullable MetalSectionRenderer instance;
 
@@ -92,9 +93,8 @@ public final class MetalSectionRenderer implements SectionRenderer {
 			this.overflowReported = true;
 			LOGGER.warn("Cidercore: section draw list overflow ({} > {}); extra sections are skipped this frame", this.list.size, this.maxSections);
 		}
-		long start = System.nanoTime();
 		int groups = this.pack(sections);
-		long buildNanos = System.nanoTime() - start;
+		long buildNanos = System.nanoTime() - this.list.frameStart;
 		this.submit(pass, sections, groups, buildNanos);
 	}
 
@@ -142,7 +142,23 @@ public final class MetalSectionRenderer implements SectionRenderer {
 			}
 			pass.drawIndexedIndirect(this.commandBuffer.slice((long) this.groupStarts[group] * SectionPacker.COMMAND_BYTES, (long) count * SectionPacker.COMMAND_BYTES), count);
 		}
-		this.list.stats(new SectionStats(sections, groups, sections, buildNanos, this.lastDrawnBytes));
+		this.list.stats(new SectionStats(sections, this.list.culled, groups, sections, buildNanos, this.lastDrawnBytes));
+		this.logStats(this.list.stats());
+	}
+
+	private int statsFrame;
+
+	private void logStats(final SectionStats stats) {
+		if (!STATS_ENABLED) {
+			return;
+		}
+		this.statsFrame++;
+		if (this.statsFrame % 120 == 0) {
+			LOGGER.info("Cidercore sections: submitted={} culled={} groups={} commands={} build={} µs drawn={} MB",
+				stats.sections(), stats.culled(), stats.groups(), stats.commands(),
+				String.format(java.util.Locale.ROOT, "%.1f", stats.buildMicros()),
+				String.format(java.util.Locale.ROOT, "%.2f", stats.drawnBytes() / 1048576.0));
+		}
 	}
 
 	private static int countNonEmpty(final int[] counts) {
