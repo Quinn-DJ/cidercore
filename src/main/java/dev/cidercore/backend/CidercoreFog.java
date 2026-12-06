@@ -26,6 +26,13 @@ public final class CidercoreFog {
 
 	private static final ConfigFile CONFIG = CidercoreApi.config("cidercore");
 	private static volatile boolean disabled = readSaved();
+	/** LOD-style fog extension requested by a module: start/end in blocks; end 0 disables. */
+	private static volatile float lodStart;
+	private static volatile float lodEnd;
+	/** Last frame's fog as handed to the terrain shaders (colour + render-distance range). */
+	private static volatile float[] frameColor = {0.7F, 0.8F, 1.0F, 1.0F};
+	private static volatile float frameStart;
+	private static volatile float frameEnd;
 
 	static {
 		if (disabled) {
@@ -39,6 +46,48 @@ public final class CidercoreFog {
 	/** True when vanilla environmental/render-distance fog must be suppressed. */
 	public static boolean disabled() {
 		return disabled;
+	}
+
+	/** Extends the world fog to {@code end} blocks (start fading at {@code start}); used by LOD modules. */
+	public static void setLodRange(final float start, final float end) {
+		lodStart = Math.max(0.0F, start);
+		lodEnd = Math.max(0.0F, end);
+	}
+
+	public static void clearLodRange() {
+		lodEnd = 0.0F;
+	}
+
+	public static boolean lodActive() {
+		return lodEnd > 0.0F;
+	}
+
+	public static float lodStart() {
+		return lodStart;
+	}
+
+	public static float lodEnd() {
+		return lodEnd;
+	}
+
+	/** Captured by the {@code FogRenderer} mixin after {@code setupFog}; the LOD shader uses the same values. */
+	public static void captureFrameFog(final float red, final float green, final float blue, final float alpha,
+		final float start, final float end) {
+		frameColor = new float[]{red, green, blue, alpha};
+		frameStart = start;
+		frameEnd = end;
+	}
+
+	public static float[] frameFogColor() {
+		return frameColor;
+	}
+
+	public static float frameFogStart() {
+		return frameStart;
+	}
+
+	public static float frameFogEnd() {
+		return frameEnd;
 	}
 
 	/** Applies the toggle immediately and persists it for the next session. */

@@ -39,10 +39,13 @@ public interface SectionRenderer extends AutoCloseable {
 	 *     mat4 Projection;    // 16 floats, column-major
 	 *     mat4 ViewRotation;  // 16 floats, column-major
 	 *     vec4 CameraPos;     // camera block position + fractional offset (w = 1)
+	 *     vec4 FogColor;      // this frame's world fog colour
+	 *     vec4 FogRange;      // x = fog start, y = fog end (blocks), zw reserved
 	 * };
 	 * }</pre>
 	 *
 	 * <p>Shader math: {@code gl_Position = Projection * ViewRotation * vec4(sectionLocalPos + SectionPos - CameraPos.xyz, 1)}.
+	 * The fog values are the same ones vanilla terrain uses this frame, so distant geometry can fade like vanilla.
 	 * A pipeline without that uniform must use {@link #draw(RenderPass)} instead.</p>
 	 */
 	void draw(RenderPass pass, net.minecraft.client.renderer.state.level.LevelRenderState state);

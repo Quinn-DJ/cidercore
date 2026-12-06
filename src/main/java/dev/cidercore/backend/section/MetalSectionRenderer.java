@@ -84,8 +84,8 @@ public final class MetalSectionRenderer implements SectionRenderer {
 		return this.list;
 	}
 
-	/** std140: mat4 projection + mat4 viewRotation + vec4 cameraPos. */
-	private static final int CAMERA_BYTES = 144;
+	/** std140: mat4 projection, mat4 viewRotation, vec4 cameraPos, vec4 fogColor, vec4 fogRange(start, end, 0, 0). */
+	private static final int CAMERA_BYTES = 176;
 
 	@Override
 	public void draw(final RenderPass pass, final net.minecraft.client.renderer.state.level.LevelRenderState state) {
@@ -101,6 +101,15 @@ public final class MetalSectionRenderer implements SectionRenderer {
 		view.putFloat(132, (float) camera.pos.y);
 		view.putFloat(136, (float) camera.pos.z);
 		view.putFloat(140, 1.0F);
+		float[] fog = dev.cidercore.backend.CidercoreFog.frameFogColor();
+		view.putFloat(144, fog[0]);
+		view.putFloat(148, fog[1]);
+		view.putFloat(152, fog[2]);
+		view.putFloat(156, fog[3]);
+		view.putFloat(160, dev.cidercore.backend.CidercoreFog.frameFogStart());
+		view.putFloat(164, dev.cidercore.backend.CidercoreFog.frameFogEnd());
+		view.putFloat(168, 0.0F);
+		view.putFloat(172, 0.0F);
 		pass.setUniform("SectionCamera", this.cameraBuffer.slice());
 		this.draw(pass);
 	}

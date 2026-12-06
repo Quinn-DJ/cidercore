@@ -117,7 +117,12 @@ if (compiled != null) {
 Compiled by the game's shader reload (`RenderSystem.getCompiledPipelineNullable`), `null` while it has not compiled
 or after a failed compile. Look it up every frame; the handle is invalidated by the next reload.
 
-### 2.5 `addReloadListener(Runnable)`
+### 2.5 Fog range extension
+
+`CidercoreFog.setLodRange(start, end)` (backend helper used by LOD modules) stretches the render-distance fog in
+`FogRenderer.setupFog`; the section camera uniform exposes the resulting `FogColor` and `FogRange` to module shaders.
+
+### 2.6 `addReloadListener(Runnable)`
 
 ```java
 CidercoreApi.pipelines().addReloadListener(renderer::onShaderReload);
