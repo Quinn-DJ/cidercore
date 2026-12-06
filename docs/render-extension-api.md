@@ -187,8 +187,8 @@ CidercoreApi.frameStages().register(FrameStage.Hook.AFTER_OPAQUE, 0,
 * **State discipline:** a hook runs inside vanilla's render flow — leave the `PoseStack`/scissor/viewport/RenderPass
   state as you found it (use `pushDebugGroup`/`popDebugGroup`, restore your own state). The `RenderPass` in
   `AFTER_OPAQUE` is open: do not end it, do not start another pass on the same encoder.
-* Not covered yet (v3 candidates): main-pass hooks, fog/depth uniform slices, camera-relative matrices as first-class
-  context, `RenderPass` descriptor inspection, timestamp queries.
+* Not covered yet (later API versions): main-pass hooks, fog/depth uniform slices, camera-relative matrices as
+  first-class context, `RenderPass` descriptor inspection, timestamp queries.
 
 ---
 
