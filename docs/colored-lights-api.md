@@ -1,7 +1,7 @@
 # Cidercore colored-light API (additive in 0.3.0)
 
 Cidercore 0.3.0 adds the colored-light service. The surface is **additive**: `CidercoreApi.API_VERSION` stays at
-**2**, so modules compiled against API v2 keep loading, and Ciderlight 0.2.0 / Cidervista need no rebuild. A module
+**2**, so modules compiled against API v2 keep loading, and Ciderlight 0.2.0 / Ciderglow need no rebuild. A module
 that wants colored light gates on `CidercoreApi.CAPABILITY_COLORED_LIGHTS` and keeps a warm (monochrome) fallback for
 older cores. See `CHANGELOG.md`.
 

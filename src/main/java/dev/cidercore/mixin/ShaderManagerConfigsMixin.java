@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  *
  * <p>{@code ShaderManager.Configs} loads shader sources from the {@code ResourceManager} only; this family depends on
  * Fabric Loader without Fabric API, so a module's {@code assets/<namespace>/shaders/...} are otherwise invisible
- * (Cidervista used a temporary mixin for exactly this before the collaboration phase). The injection answers only the
+ * (A module used a temporary mixin for exactly this before API v2). The injection answers only the
  * shader ids a module registered through {@link CidercorePipelines}; every other lookup, and every lookup for which the
  * registered {@code ShaderSource} returns {@code null}, falls through untouched to the resource manager. It never
  * throws into the reload: a missing classpath file is logged and behaves like "not provided".</p>

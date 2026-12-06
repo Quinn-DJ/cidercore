@@ -10,11 +10,11 @@ sourceSets.main.java.srcDir 'src/fabric/java'
 
 dependencies {
 	// MC 26.3 is unobfuscated: non-remapping Loom, so there is no `mappings` dependency and
-	// no `mod*` configurations. See docs/recon/build-mechanics.md §2.
+	// no `mod*` configurations.
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
 
-	// Headless unit tests for the API v2 registries (same BOM as cidervista). No other test deps.
+	// Headless unit tests for the API v2 registries. No other test deps.
 	testImplementation platform('org.junit:junit-bom:5.11.4')
 	testImplementation 'org.junit.jupiter:junit-jupiter'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
@@ -79,8 +79,8 @@ tasks.register('checkBackendBindings', JavaExec) {
 }
 tasks.named('check') { dependsOn 'checkBackendBindings' }
 
-// Standalone workflow (plan §3.5): `./gradlew publishToMavenLocal`, then ciderlight /
-// cidervista can be built from their own folders against dev.cidercore:cidercore:<version>.
+// Standalone workflow: `./gradlew publishToMavenLocal`, then ciderlight / ciderglow can be
+// built from their own folders against dev.cidercore:cidercore:<version>.
 publishing {
 	publications {
 		create('mavenJava', MavenPublication) {

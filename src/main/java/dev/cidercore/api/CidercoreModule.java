@@ -8,7 +8,7 @@ package dev.cidercore.api;
  * Skeleton for B0; the registry that calls this arrives in B4 (PLAN.md §4.3).</p>
  */
 public interface CidercoreModule {
-	/** The module's mod id, e.g. {@code "ciderlight"} or {@code "cidervista"}. */
+	/** The module's mod id, e.g. {@code "ciderlight"} or {@code "ciderglow"}. */
 	String id();
 
 	/** Deterministic initialisation order; lower runs first. */

@@ -28,8 +28,8 @@
 
 ### Compatibility
 
-- **`API_VERSION` stays at 2.** The colored-light surface is additive: existing Ciderlight 0.2.0 and Cidervista
-  builds keep loading against Cidercore 0.3.0 without a rebuild. A module that wants colored light must gate on
+- **`API_VERSION` stays at 2.** The colored-light surface is additive: existing module builds (e.g. Ciderlight 0.2.0)
+  keep loading against Cidercore 0.3.0 without a rebuild. A module that wants colored light must gate on
   `CidercoreApi.supports(CidercoreApi.CAPABILITY_COLORED_LIGHTS)` and keep a fallback for older cores.
 - The colored-light CPU/GPU work only happens when a module calls `prepareFrame`; a core-only installation pays
   nothing for it.

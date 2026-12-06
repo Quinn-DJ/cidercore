@@ -21,8 +21,7 @@ import com.mojang.renderpearl.api.pipeline.RenderPipeline;
  * (or another instance with the same location) again is a no-op and never duplicates the pipeline in the reload
  * list. Registering two different pipelines with the same location is a module bug and logged.</p>
  *
- * <p>See {@code cidercore/docs/render-extension-api.md} for the full contract, including the Cidervista migration
- * recipe this API was designed for.</p>
+ * <p>See {@code cidercore/docs/render-extension-api.md} for the full contract and the module migration recipe.</p>
  */
 public interface PipelineRegistrar {
     /**

@@ -46,11 +46,11 @@ public interface ShaderSource {
 
     /**
      * Reads the GLSL from {@code anchor}'s classpath at the conventional location derived from each shader id:
-     * {@code /assets/<namespace>/shaders/<path><extension>} (e.g. {@code cidervista:core/vista_terrain} &rarr;
-     * {@code /assets/cidervista/shaders/core/vista_terrain.vsh} / {@code .fsh}).
+     * {@code /assets/<namespace>/shaders/<path><extension>} (e.g. {@code examplemod:core/terrain} &rarr;
+     * {@code /assets/examplemod/shaders/core/terrain.vsh} / {@code .fsh}).
      *
      * <p>{@code anchor} must be a class that lives in the module's jar/classpath group (e.g. the module's
-     * {@code CidervistaClient.class}); it only selects the classloader the core reads from. This is the recommended
+     * {@code ExampleClient.class}); it only selects the classloader the core reads from. This is the recommended
      * form for a module that follows the {@code assets/<namespace>/shaders/...} convention. Missing files are logged
      * once and returned as {@code null} for that stage.</p>
      */
@@ -61,7 +61,7 @@ public interface ShaderSource {
     /**
      * Reads the GLSL from {@code anchor}'s classpath at an explicit base path, appending the stage extension
      * ({@code .vsh} / {@code .fsh}) per query. Use this when the assets do not follow the shader-id convention: e.g.
-     * {@code ofClasspath(CidervistaClient.class, "/assets/cidervista/shaders/core/vista_terrain")}. The same base
+     * {@code ofClasspath(ExampleClient.class, "/assets/examplemod/shaders/core/terrain")}. The same base
      * path is used for every shader id of the pipeline.
      */
     static ShaderSource ofClasspath(final Class<?> anchor, final String basePath) {

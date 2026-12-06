@@ -15,12 +15,12 @@ import org.jspecify.annotations.Nullable;
  *
  * <p><b>Threads and timing.</b> Call on the render thread, or from client initialisation before the first frame — the
  * same place vanilla sets up render types. Lazy creation during the first frame that needs the render type is fine
- * (that is what the Cidervista L0 spike does). Do not call from a background worker. Creation itself does no GPU work;
+ * (that is the usual module spike pattern). Do not call from a background worker. Creation itself does no GPU work;
  * the type is prepared (texture bindings resolved, pipeline looked up) by vanilla per frame, which is also why a render
  * type stays valid across resource reloads: it holds locations/pipelines, not textures.</p>
  *
  * <p>Failures are not fatal to the game: {@link #create} logs and rethrows, {@link #tryCreate} logs and returns
- * {@code null} so a module can keep its documented fallback path (e.g. Cidervista's {@code debug_quads}).</p>
+ * {@code null} so a module can keep its documented fallback path (e.g. a module's {@code debug_quads}).</p>
  */
 public interface RenderTypeFactory {
     /**

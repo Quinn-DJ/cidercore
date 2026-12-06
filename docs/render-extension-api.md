@@ -1,7 +1,8 @@
 # Cidercore render-extension API (v2)
 
-Status: implemented in Phase S / B6 (cidercore 0.2.0 line). Consumers: **cidervista** (S2 migration); future
-modules. The API is additive to v1: `CidercoreApi.pipelineReload()`, `settings()`, `config(...)` are unchanged.
+Status: implemented in cidercore 0.2.0+. Audiences: any module that needs its own render pipelines, render types or
+level-frame hooks (the shader modules use `FrameExtension`; LOD-style modules use the registries below).
+The API is additive to v1: `CidercoreApi.pipelineReload()`, `settings()`, `config(...)` are unchanged.
 
 This document is the contract for `dev.cidercore.api` v2. It covers registration order, threads, failure/fallback
 semantics and the pre-framework (temporary mixin/reflection) behaviour each part replaces.
@@ -12,7 +13,7 @@ semantics and the pre-framework (temporary mixin/reflection) behaviour each part
 
 ```java
 if (CidercoreApi.API_VERSION < 2) {
-    Cidervista.LOGGER.warn("Cidervista needs cidercore API v2 for custom pipelines; disabled");
+    ExampleMod.LOGGER.warn("ExampleMod needs cidercore API v2 for custom pipelines; disabled");
     // keep the mod's own primitive fallback; do not use pipelines()/renderTypes()/frameStages()
 }
 ```
@@ -34,24 +35,23 @@ disabling a module entirely. `CidercoreContext` mirrors the three accessors as d
 
 ### 2.1 What it replaces
 
-Cidervista's Phase-L temporary solution (`RenderPipelinesMixin`, `ShaderManagerConfigsMixin`,
-`ShaderManagerReloadMixin`) hooked `RenderPipelines#optionalPipelines`, `ShaderManager.Configs#getShader` and
-`ShaderManager#reload` to inject its pipelines, classpath GLSL and retry hook. The registrar is the supported
-version of exactly that: the modules register, the core owns the mixins.
+Before v2, a module had to hook `RenderPipelines#optionalPipelines`, `ShaderManager.Configs#getShader` and
+`ShaderManager#reload` with its own mixins to inject pipelines, classpath GLSL and a retry hook. The registrar is the
+supported version of exactly that: the modules register, the core owns the mixins.
 
 ### 2.2 Registering
 
 ```java
-private static final RenderPipeline VISTA_TERRAIN = RenderPipeline.builder()
-    .withLocation(Identifier.fromNamespaceAndPath(Cidervista.MOD_ID, "vista_terrain"))
-    .withVertexShader(Identifier.fromNamespaceAndPath(Cidervista.MOD_ID, "core/vista_terrain"))
-    .withFragmentShader(Identifier.fromNamespaceAndPath(Cidervista.MOD_ID, "core/vista_terrain"))
-    // bind groups, vertex format, color/depth state ... as before
+private static final RenderPipeline TERRAIN = RenderPipeline.builder()
+    .withLocation(Identifier.fromNamespaceAndPath(ExampleMod.MOD_ID, "terrain"))
+    .withVertexShader(Identifier.fromNamespaceAndPath(ExampleMod.MOD_ID, "core/terrain"))
+    .withFragmentShader(Identifier.fromNamespaceAndPath(ExampleMod.MOD_ID, "core/terrain"))
+    // bind groups, vertex format, color/depth state ... as needed
     .build();
 
 @Override
 public void onInitializeClient() {
-    CidercoreApi.pipelines().register(VISTA_TERRAIN, CidervistaClient.class);
+    CidercoreApi.pipelines().register(TERRAIN, ExampleClient.class);
 }
 ```
 
@@ -78,12 +78,12 @@ Classpath helpers (the recommended form for this mod family, which has no Fabric
 
 ```java
 // Conventional location derived from the pipeline's shader ids:
-//   cidervista:core/vista_terrain -> /assets/cidervista/shaders/core/vista_terrain.vsh|.fsh
-CidercoreApi.pipelines().register(VISTA_TERRAIN, CidervistaClient.class);
+//   examplemod:core/terrain -> /assets/examplemod/shaders/core/terrain.vsh|.fsh
+CidercoreApi.pipelines().register(TERRAIN, ExampleClient.class);
 
 // Explicit base path (no extension), when assets do not follow that convention:
-CidercoreApi.pipelines().register(VISTA_TERRAIN, CidervistaClient.class,
-    "/assets/cidervista/shaders/core/vista_terrain");
+CidercoreApi.pipelines().register(TERRAIN, ExampleClient.class,
+    "/assets/examplemod/shaders/core/terrain");
 ```
 
 * `anchor` is a class from the module's jar/classpath group (its classloader is used to read the resources); it does
@@ -92,21 +92,21 @@ CidercoreApi.pipelines().register(VISTA_TERRAIN, CidervistaClient.class,
   lookup falls through to the resource manager and the shader compiler reports its normal "couldn't find source" for
   the optional pipeline. This never throws into the shader reload.
 * Precedence: a registered source answers first; resource-pack overrides of the same shader id are not seen while the
-  registration provides it (same as Cidervista's temporary mixin did). Use `ShaderSource.NONE` for
-  `(id, stage) -> null` if a module provides its GLSL through real resources instead.
+  registration provides it. Use `ShaderSource.NONE` for `(id, stage) -> null` if a module provides its GLSL through
+  real resources instead.
 * Threads: `ShaderSource#source` is called from the shader compiler's executor during a reload; helper
   implementations are synchronized. Custom implementations must be thread-safe.
-* **Several pipelines may share one shader id** (Cidervista's four pipelines all use
-  `cidervista:core/vista_terrain`): each registration is looked up per id/stage and the first registered source that
-  returns non-null wins. Registering the same `ShaderSource` convention for all four yields the same text, so this is
-  harmless; if sources differ for one id, make them agree (the game compiles that id once per stage).
+* **Several pipelines may share one shader id** (e.g. four material variants of one terrain shader): each registration
+  is looked up per id/stage and the first registered source that returns non-null wins. Registering the same
+  `ShaderSource` convention for all of them yields the same text, so this is harmless; if sources differ for one id,
+  make them agree (the game compiles that id once per stage).
 * **Includes are not part of v2.** `#include` files are still resolved by the game from resource packs only; modules
   should inline what they need or ship a resource pack. (A later API version can extend the source to includes.)
 
 ### 2.4 `addReloadListener(Runnable)`
 
 ```java
-CidercoreApi.pipelines().addReloadListener(vistaRenderer::onShaderReload);
+CidercoreApi.pipelines().addReloadListener(renderer::onShaderReload);
 ```
 
 * Run after **the `ShaderManager.reload` future completes**, whether the reload succeeded or failed. This is the retry
@@ -125,11 +125,11 @@ CidercoreApi.pipelines().addReloadListener(vistaRenderer::onShaderReload);
 vanilla render types. The core calls it through the `RenderTypeInvoker` mixin (no reflection, no access widener).
 
 ```java
-RenderSetup setup = RenderSetup.builder(VistaPipelines.VISTA_TERRAIN)
+RenderSetup setup = RenderSetup.builder(TerrainPipelines.TERRAIN)
     .withTexture("Sampler0", TextureAtlas.LOCATION_BLOCKS)
     .createRenderSetup();
 
-RenderType type = CidercoreApi.renderTypes().tryCreate("cidervista_vista_terrain", setup);
+RenderType type = CidercoreApi.renderTypes().tryCreate("examplemod_terrain", setup);
 if (type == null) {
     // keep the module's fallback path; the failure is already logged
 }
@@ -141,7 +141,7 @@ if (type == null) {
 | `tryCreate(name, setup)` | logs the cause and returns `null` (fallback-friendly) |
 
 * **Threads/timing:** render thread, or client initialisation before the first frame; lazy creation during the first
-  frame that needs the type is also fine (the Cidervista L0 spike does that). Not from background workers.
+  frame that needs the type is also fine. Not from background workers.
 * Creation is cheap object assembly; GPU work happens later in vanilla's `RenderType.prepare()`. The type holds the
   pipeline + texture locations, not textures, so it stays valid across resource reloads.
 * `setup` carries the pipeline and texture bindings; the pipeline must be registered (§2) and compiled by the current
@@ -161,12 +161,12 @@ Two hooks, injected as returns of vanilla methods in `LevelRenderer` (returns ar
 
 ```java
 CidercoreApi.frameStages().register(FrameStage.Hook.BEFORE_FRAME, 0, context -> {
-    vistaVoxelRenderer.prepare(context.levelRenderState());
-    vistaRenderer.submit(context.levelRenderState(), context.submitNodeCollector());
+    voxelRenderer.prepare(context.levelRenderState());
+    voxelRenderer.submit(context.levelRenderState(), context.submitNodeCollector());
 });
 
 CidercoreApi.frameStages().register(FrameStage.Hook.AFTER_OPAQUE, 0,
-    context -> vistaVoxelRenderer.draw(context.renderPass()));
+    context -> voxelRenderer.draw(context.renderPass()));
 ```
 
 * **Ordering:** ascending `priority`; equal priorities run in registration order (use it to order modules/fog vs
@@ -178,12 +178,11 @@ CidercoreApi.frameStages().register(FrameStage.Hook.AFTER_OPAQUE, 0,
   capture, so the two hooks of one frame always see the same state. `executeSolid` runs on the render thread within
   the same `LevelRenderer#render` call as `submitFeatures`.
 * **Threads:** render thread only. Registration may happen on the client-init thread before the first frame.
-* **Timing is part of the contract (S0 C5):** keep `BEFORE_FRAME` work at `submitFeatures` RETURN. Cidervista's V3
-  LOD selection reads `GameRenderer.mainRenderTarget()` for its viewport, and that target is only the smaller
-  render-scale target inside the world-draw window that starts after `submitFeatures` (the core's `GameRendererMixin`
-  swaps it per frame). Moving `prepare` to a client tick or a pre-frame point silently reverts LOD selection to window
-  resolution. `AFTER_OPAQUE` (`executeSolid` RETURN) works in both transparency modes (classic and improved OIT) —
-  verified against the vanilla frame graph in the S0 baseline.
+* **Timing is part of the contract:** keep `BEFORE_FRAME` work at `submitFeatures` RETURN. Anything that reads
+  `GameRenderer.mainRenderTarget()` for its viewport must do it there: that target is only the smaller render-scale
+  target inside the world-draw window that starts after `submitFeatures` (the core's `GameRendererMixin` swaps it per
+  frame). Moving `prepare` to a client tick or a pre-frame point silently reverts it to window resolution.
+  `AFTER_OPAQUE` (`executeSolid` RETURN) works in both transparency modes (classic and improved OIT).
 * **Failure:** a throwing listener is logged once and disabled; it cannot break the frame or the remaining listeners.
 * **State discipline:** a hook runs inside vanilla's render flow — leave the `PoseStack`/scissor/viewport/RenderPass
   state as you found it (use `pushDebugGroup`/`popDebugGroup`, restore your own state). The `RenderPass` in
@@ -213,74 +212,13 @@ Coexistence:
 * **Ciderlight's shader/pipeline path** (`FrameExtension`, `PipelineTransformer`, hot apply) is untouched: the shader
   module patches vanilla pipelines and never registers pipelines through the registrar. The registrar only adds
   *optional* pipelines, so its presence does not change which vanilla pipelines compile.
-* **During S2 migration**, cidervista's temporary `RenderPipelinesMixin`/`ShaderManagerConfigsMixin`/
-  `ShaderManagerReloadMixin`/`LevelRendererMixin` are deleted; until then they coexist with the core mixins (different
-  mixin classes, same targets, return/cancellable injections chain safely). Do not register the same pipeline both
-  ways at the same time.
+* **Do not double-provide:** if a module still has its own `RenderPipelines`/`ShaderManager`/`LevelRenderer` mixins
+  from before v2, delete them in the same change that adds the registrar/FrameStage registrations. Mixins apply
+  independently, so both paths would run (double upload, double draw).
 
 ---
 
-## 6. S2 migration recipe (Cidervista)
-
-### 6.0 Hard rules from the S0 baseline (must hold, in this order)
-
-* **C4 — one commit:** register the `FrameStage` listeners **and** delete the old
-  `dev.cidervista.mixin.LevelRendererMixin` (plus the other three temporary mixins and their `cidervista.mixins.json`
-  entries) in the *same* change. If both exist, `prepare`/`submit`/`draw` run twice per frame (no crash, but double
-  uploads and a double draw); the core FrameStage mixin and the temporary one are independent injections, so neither
-  cancels the other.
-* **C5 — keep `BEFORE_FRAME` at `submitFeatures` RETURN** (see §4): the 2B/V3 provider reads the render-scale
-  `mainRenderTarget` inside that window. Do not move the prepare path to client ticks.
-* **C1 — leave the core mixin as the only `optionalPipelines` provider.** The core mixin keeps the copy-then-append,
-  cancellable-RETURN shape; both providers (core + temporary Cidervista one) are append-only and order-independent,
-  which is what made the pre-migration baseline work. After S2 only the core one remains.
-* **C12 — gate the module:** bump `cidervista/fabric.mod.json`'s `cidercore` dependency to `>=0.2.0` **and** check at
-  init, keeping the data/capture layers alive when the render extension is unavailable:
-
-  ```java
-  boolean renderExtensions = CidercoreApi.API_VERSION >= 2
-      && CidercoreApi.supports(CidercoreApi.CAPABILITY_PIPELINE_REGISTRAR
-          | CidercoreApi.CAPABILITY_RENDER_TYPE_FACTORY | CidercoreApi.CAPABILITY_FRAME_STAGES);
-  if (!renderExtensions) {
-      Cidervista.LOGGER.warn("Cidervista: cidercore render-extension API v2 unavailable; keeping the fallback render path "
-          + "(data/capture still active)");
-  }
-  ```
-
-  A core that predates v2 then degrades cleanly instead of failing at a mixin/class boundary.
-* **C2/C3 — transition period is safe:** the core shader-source and reload mixins and Cidervista's temporary ones
-  answer the same ids / attach to the same reload future; they are idempotent until S2 removes the temporary ones.
-  The core reload listener also fires on the core's hot apply (`CidercorePipelineReload` calls `ShaderManager.reload`
-  directly), so the retry semantics survive migration.
-
-### 6.1 Steps
-
-1. **Delete** `dev.cidervista.mixin.RenderPipelinesMixin`, `ShaderManagerConfigsMixin`, `ShaderManagerReloadMixin`,
-   `LevelRendererMixin`; remove them from `cidervista.mixins.json`. Keep the mod's data/capture/model mixins
-   (`ClientLevelMixin`, `ClientPacketListenerMixin`, `MinecraftMixin`, `ModelManagerMixin`).
-2. **Pipelines + GLSL** — in `CidervistaClient#onInitializeClient()` (or a `CidercoreModule`), after the version check:
-   `CidercoreApi.pipelines().register(pipeline, CidervistaClient.class)` for
-   `VISTA_TERRAIN`, `VOXEL_OPAQUE`, `VOXEL_CUTOUT`, `VOXEL_TRANSLUCENT`. This replaces the classpath GLSL handling of
-   `VistaShaderSource` (delete its mixin dependency; the class can be removed).
-3. **RenderType** — replace the reflection in `VistaRenderTypes`:
-   `CidercoreApi.renderTypes().tryCreate("cidervista_vista_terrain", setup)`; keep the existing null → fallback
-   handling (`TryCreate` returns null, no exception to catch).
-4. **Frame hooks** — replace `LevelRendererMixin`:
-   * `LevelRendererFrameStageMixin`'s `BEFORE_FRAME` == old `submitFeatures` RETURN:
-     `VistaVoxelRenderer.prepare(state)` + `VistaRenderer.submit(state, collector)`.
-   * `AFTER_OPAQUE` == old `executeSolid` RETURN: `VistaVoxelRenderer.draw(renderPass)`.
-   * registration order/priority 0 preserves the old relative order (prepare before submit; draw after opaque).
-5. **Reload hook** — replace `ShaderManagerReloadMixin` with
-   `CidercoreApi.pipelines().addReloadListener(VistaRenderer::onShaderReload)` (+ the voxel renderer's reset).
-6. **Version guard** — check `CidercoreApi.API_VERSION >= 2` and/or the capability bits; if absent, log once and keep
-   the Phase-1 `debug_quads`/flat-colour path; never throw at init.
-7. **Verify** — `:cidervista:test` unchanged; `:dev:runClient -PnoCiderlight -Pworld=vista_test -Pautoshot=...`
-   pictures identical to before migration; no `Couldn't find source`, no new mixin warnings; the four custom pipelines
-   appear in shader-reload logs as optional pipelines.
-
----
-
-## 7. Failure and fallback summary
+## 6. Failure and fallback summary
 
 | Situation | Core behaviour | Module responsibility |
 | --- | --- | --- |
@@ -292,7 +230,7 @@ Coexistence:
 | API version too old (module newer than core) | core keeps working | check `API_VERSION`/capabilities and disable the feature cleanly |
 | Resource-pack reload | registered pipelines recompiled; reload listeners run (success or failure) | no action needed; re-resolve sprite/material caches if the module caches resources |
 
-## 8. Tests
+## 7. Tests
 
 Headless unit tests live in `cidercore/src/test/java` (`:cidercore:test`, JUnit 5):
 
@@ -306,27 +244,19 @@ Headless unit tests live in `cidercore/src/test/java` (`:cidercore:test`, JUnit 
 
 These do not load a game or a GPU; they use the Minecraft classes from the compile classpath only.
 
-## 9. S0 baseline cross-check (minimum API surface A–G)
+## 8. Design checklist (minimum surface a module needs)
 
-The S0 conflict/baseline report (`/tmp/s0-baseline/S0-report.md` §4) derived the minimum S2 surface from Cidervista's
-temporary implementations. This implementation covers each item; the S3 matrix checks the runtime side.
-
-| # | S0 requirement | v2 coverage |
+| # | Requirement | v2 coverage |
 | --- | --- | --- |
-| A | 4 pipelines in the optional compile set, idempotent, optional, registered before first reload | `PipelineRegistrar#register` + `CidercorePipelines` + `RenderPipelinesMixin` append (§2) |
+| A | module pipelines in the optional compile set, idempotent, optional, registered before first reload | `PipelineRegistrar#register` + `CidercorePipelines` + `RenderPipelinesMixin` append (§2) |
 | B | GLSL from module classpath by shader id+stage, safe per-stage dispatch, thread-safe | `ShaderSource` + `ShaderManagerConfigsMixin` (§2.3); shared-id case documented there |
 | C | custom `RenderType` without reflection, throw/null variants | `RenderTypeFactory#create/tryCreate` + `RenderTypeInvoker` (§3) |
 | D | two frame hooks (`LevelRenderState`+`SubmitNodeCollector` / `LevelRenderState`+`RenderPass`), priority, exception isolation | `FrameStage` + `LevelRendererFrameStageMixin` (§4) |
 | E | retry after a shader reload (success **and** failure, incl. hot apply) | `addReloadListener` + `ShaderManagerReloadMixin` (§2.4) |
-| F | `API_VERSION=2` + capability bits + clean degradation | §1, gating snippet in §6.0 (C12) |
-| G | thread/timing contract: register before first reload; render-thread callbacks; thread-safe registries | documented per API above; registration is before the first `ShaderManager.reload` in client init |
+| F | `API_VERSION=2` + capability bits + clean degradation | §1 |
+| G | thread/timing contract: register before first reload; render-thread callbacks; thread-safe registries | documented per API above |
 
-Items the core API deliberately does **not** cover (stay out of scope for S2; S3/S4 decisions): the fog policy
-(C7 — `disableVanillaFog` zeroes the vanilla FOG UBO; the API does not touch fog), render-scale 67% sharpness
-(C8 — Ciderlight `-Dciderlight.quality` knob), Ciderlight shadow/reflection capture of custom pipelines (C9 — needs
-the future host API), translucent voxel ordering relative to the Ciderlight opaque snapshot (C10 — S3 look test),
-and the `shaders on ⇒ classic transparency` constraint (C6 — Ciderlight/`GameRendererMixin` side, unchanged by v2).
-
-S3 log anchors for this API: `Cidercore: registered render pipeline <id> (optional; ...)` for each of the four
-pipelines, `Cidercore: serving classpath GLSL ...` for their shader, no `Mixin apply`/`InvalidInjectionException`, and
-the core reload listener firing after both a resource reload and a Ciderlight hot apply.
+Out of scope for v2: the fog policy (`disableVanillaFog` zeroes the vanilla FOG UBO; the API does not touch fog),
+render-scale sharpness (`-Dciderlight.quality` in Ciderlight), shadow/reflection capture of custom pipelines (needs a
+host API), translucent ordering of custom geometry relative to the shader module's opaque snapshot, and the
+`shaders on ⇒ classic transparency` constraint.
