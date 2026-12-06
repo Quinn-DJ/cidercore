@@ -1,9 +1,11 @@
 package dev.cidercore.api;
 
+import dev.cidercore.api.section.SectionRenderer;
 import dev.cidercore.backend.CidercoreFrameStages;
 import dev.cidercore.backend.CidercorePipelines;
 import dev.cidercore.backend.CidercorePipelineReload;
 import dev.cidercore.backend.CidercoreRenderTypes;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Entry point of the public {@code dev.cidercore.api} surface.
@@ -16,13 +18,13 @@ import dev.cidercore.backend.CidercoreRenderTypes;
  * <p>API history: v1 added the settings hub and the pipeline reload machinery; <b>v2</b> added the render-extension
  * surface ({@link #pipelines()}, {@link #renderTypes()}, {@link #frameStages()}) that lets a module register custom
  * renderpearl pipelines with their GLSL, create custom {@code RenderType}s and hook the level frame. The
- * colored-light service ({@link #coloredLights()}) is <b>additive</b> in 0.3.0: the version stays at 2, so modules
- * built against v2 keep working, and a module that wants the service gates on
- * {@link #CAPABILITY_COLORED_LIGHTS} instead of the version.</p>
+ * colored-light service ({@link #coloredLights()}) was additive in 0.3.0. <b>v3</b> (0.4.0) adds the section draw
+ * path ({@link #sections()}) for LOD-style modules: pooled section geometry, per-instance placement and one indirect
+ * draw per material group; the v2 surface is unchanged.</p>
  */
 public final class CidercoreApi {
     /** Bumped on every breaking change to the surface below. */
-    public static final int API_VERSION = 2;
+    public static final int API_VERSION = 3;
 
     /** {@link #supports(int)} bit: the module pipeline registry ({@link #pipelines()}). */
     public static final int CAPABILITY_PIPELINE_REGISTRAR = 1;
@@ -34,10 +36,12 @@ public final class CidercoreApi {
     public static final int CAPABILITY_TRANSLATIONS = 1 << 3;
     /** {@link #supports(int)} bit: the colored-light service ({@link #coloredLights()}), added in 0.3.0. */
     public static final int CAPABILITY_COLORED_LIGHTS = 1 << 4;
+    /** {@link #supports(int)} bit: the section draw path ({@link #sections()}), added in 0.4.0 (API v3). */
+    public static final int CAPABILITY_SECTION_DRAW = 1 << 5;
 
     /** Every capability this core implements; see {@link #supports(int)}. */
     public static final int CAPABILITIES = CAPABILITY_PIPELINE_REGISTRAR | CAPABILITY_RENDER_TYPE_FACTORY | CAPABILITY_FRAME_STAGES
-        | CAPABILITY_TRANSLATIONS | CAPABILITY_COLORED_LIGHTS;
+        | CAPABILITY_TRANSLATIONS | CAPABILITY_COLORED_LIGHTS | CAPABILITY_SECTION_DRAW;
 
     private CidercoreApi() {
     }
@@ -96,5 +100,17 @@ public final class CidercoreApi {
      */
     public static ColoredLights coloredLights() {
         return dev.cidercore.backend.ColoredLightsService.instance();
+    }
+
+    // ---- API v3: section draw path ----
+
+    /**
+     * The core-owned section draw path (pooled geometry, per-instance placement, one indirect draw per material
+     * group); see {@link dev.cidercore.api.section.SectionRenderer}. Returns {@code null} until the Metal device exists
+     * (i.e. before the first frame) or when the backend is unavailable, so callers should keep a fallback. Gate on
+     * {@link #supports(int) supports(CAPABILITY_SECTION_DRAW)} for older cores.
+     */
+    public static @Nullable SectionRenderer sections() {
+        return dev.cidercore.backend.section.MetalSectionRenderer.acquire();
     }
 }

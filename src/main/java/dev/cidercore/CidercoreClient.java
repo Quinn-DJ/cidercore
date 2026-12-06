@@ -22,5 +22,9 @@ public final class CidercoreClient implements ClientModInitializer {
 		Translations.register(MOD_ID, CidercoreClient.class);
 		LOGGER.info("Cidercore initialised (API version {})", CidercoreApi.API_VERSION);
 		CidercoreModules.initialise();
+		int sectionTest = Integer.getInteger("cidercore.sectionTest", 0);
+		if (sectionTest > 0) {
+			dev.cidercore.debug.SectionTestScene.register(sectionTest, Boolean.getBoolean("cidercore.sectionTest.shot"));
+		}
 	}
 }

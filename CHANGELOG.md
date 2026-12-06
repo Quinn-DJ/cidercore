@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.0 — unreleased
+
+### Added
+
+- **Section draw path (API v3).** `CidercoreApi.sections()` returns a `SectionRenderer` with a pooled
+  `SectionArena` (one vertex + one 32-bit index buffer, sliced per section), a per-frame `SectionDrawList`
+  (sections grouped by material bucket) and one `drawIndexedIndirect` per non-empty group. Per-section placement
+  uses the 16-byte vanilla `CHUNK_DATA_INSTANCED` record (`int x, y, z; float visibility`) bound at vertex buffer
+  slot 1, so a module pipeline can bind it exactly like the vanilla terrain pipeline.
+- New types in `dev.cidercore.api.section`: `SectionRenderer`, `SectionArena`, `SectionBuffer`, `SectionDrawList`,
+  `SectionStats`. New capability `CAPABILITY_SECTION_DRAW`.
+- Dev-only harness `-Dcidercore.sectionTest=N` (`dev.cidercore.debug.SectionTestScene`) that draws N synthetic
+  sections with the vanilla terrain pipeline; `-Dcidercore.sectionTest.shot=true` requests a screenshot and exits.
+
+### Compatibility
+
+- `API_VERSION` is now **3**. The v2 surface (`pipelines()`, `renderTypes()`, `frameStages()`) is unchanged, so
+  modules compiled against v2 keep working; new modules should gate on capability bits.
+- Contract: `docs/section-draw-adr.md`; Phase 1 evidence: `docs/screenshots/vista/phase1/README.md`.
+
 ## 0.3.0 — unreleased
 
 ### Added

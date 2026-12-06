@@ -11,13 +11,14 @@ import org.junit.jupiter.api.Test;
 /** The versioning contract modules check at runtime: API version and the capability bits. */
 class CidercoreApiTest {
     @Test
-    void apiVersionStaysTwo() {
-        assertEquals(2, CidercoreApi.API_VERSION, "colored lights are additive; the version only changes on a breaking change");
+    void apiVersionIsThree() {
+        assertEquals(3, CidercoreApi.API_VERSION, "v3 adds the section draw path; the v2 surface is unchanged");
     }
 
     @Test
     void advertisesEveryCapability() {
         assertTrue(CidercoreApi.supports(CidercoreApi.CAPABILITY_PIPELINE_REGISTRAR));
+        assertTrue(CidercoreApi.supports(CidercoreApi.CAPABILITY_SECTION_DRAW));
         assertTrue(CidercoreApi.supports(CidercoreApi.CAPABILITY_RENDER_TYPE_FACTORY));
         assertTrue(CidercoreApi.supports(CidercoreApi.CAPABILITY_FRAME_STAGES));
         assertTrue(CidercoreApi.supports(CidercoreApi.CAPABILITY_TRANSLATIONS));
@@ -31,7 +32,8 @@ class CidercoreApiTest {
         );
         assertEquals(0, CidercoreApi.CAPABILITIES & ~(CidercoreApi.CAPABILITY_PIPELINE_REGISTRAR
             | CidercoreApi.CAPABILITY_RENDER_TYPE_FACTORY | CidercoreApi.CAPABILITY_FRAME_STAGES
-            | CidercoreApi.CAPABILITY_TRANSLATIONS | CidercoreApi.CAPABILITY_COLORED_LIGHTS), "no unknown capability bits");
+            | CidercoreApi.CAPABILITY_TRANSLATIONS | CidercoreApi.CAPABILITY_COLORED_LIGHTS
+            | CidercoreApi.CAPABILITY_SECTION_DRAW), "no unknown capability bits");
     }
 
     @Test

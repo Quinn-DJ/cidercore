@@ -1,7 +1,8 @@
 # Cidercore render-extension API (v2)
 
-Status: implemented in cidercore 0.2.0+. Audiences: any module that needs its own render pipelines, render types or
-level-frame hooks (the shader modules use `FrameExtension`; LOD-style modules use the registries below).
+Status: v2 implemented in cidercore 0.2.0+; **v3** (0.4.0) adds the section draw path (`CidercoreApi.sections()`,
+see `section-draw-adr.md`). Audiences: any module that needs its own render pipelines, render types or level-frame
+hooks (the shader modules use `FrameExtension`; LOD-style modules use the registries below plus the section path).
 The API is additive to v1: `CidercoreApi.pipelineReload()`, `settings()`, `config(...)` are unchanged.
 
 This document is the contract for `dev.cidercore.api` v2. It covers registration order, threads, failure/fallback
@@ -24,6 +25,7 @@ if (CidercoreApi.API_VERSION < 2) {
 | `CAPABILITY_PIPELINE_REGISTRAR` | `CidercoreApi.pipelines()` behaves as documented here. |
 | `CAPABILITY_RENDER_TYPE_FACTORY` | `CidercoreApi.renderTypes()` behaves as documented here. |
 | `CAPABILITY_FRAME_STAGES` | `CidercoreApi.frameStages()` behaves as documented here. |
+| `CAPABILITY_SECTION_DRAW` | `CidercoreApi.sections()` behaves as documented in `section-draw-adr.md` (API v3). |
 | `CAPABILITIES` / `supports(int mask)` | Combined mask and the check for it (`supports(CAP_X \| CAP_Y)`). |
 
 Prefer checking the capability bit of the feature actually used, so a future core can drop one feature without
@@ -260,3 +262,16 @@ Out of scope for v2: the fog policy (`disableVanillaFog` zeroes the vanilla FOG 
 render-scale sharpness (`-Dciderlight.quality` in Ciderlight), shadow/reflection capture of custom pipelines (needs a
 host API), translucent ordering of custom geometry relative to the shader module's opaque snapshot, and the
 `shaders on ⇒ classic transparency` constraint.
+
+## 9. API v3 — section draw path
+
+`CidercoreApi.sections()` returns a `SectionRenderer` (or `null` until the Metal device exists) with:
+
+* `arena()` — pooled vertex + 32-bit index memory, sliced per section (`SectionArena`);
+* `list()` — the per-frame `SectionDrawList` (`add(section, group, x, y, z, visibility)`);
+* `draw(RenderPass)` — packs the 16-byte per-instance section records and 20-byte indirect commands and issues one
+  `drawIndexedIndirect` per non-empty group.
+
+`draw` does **not** set a pipeline: the caller sets its own pipeline first (vertex buffer slot 0 = section-local
+geometry, slot 1 = `int x, y, z; float visibility`, step rate 1) exactly like the vanilla terrain pipeline. Full
+contract, options and Phase 1 measurements: `section-draw-adr.md`.

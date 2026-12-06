@@ -1,5 +1,7 @@
 package dev.cidercore.api;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * Handed to each {@link CidercoreModule} once the core is initialised.
  *
@@ -42,5 +44,10 @@ public interface CidercoreContext {
 	/** The core-side colored-light service (additive in 0.3.0); see {@link ColoredLights}. */
 	default ColoredLights coloredLights() {
 		return CidercoreApi.coloredLights();
+	}
+
+	/** The section draw path (API v3); {@code null} until the device is ready. */
+	default dev.cidercore.api.section.@Nullable SectionRenderer sections() {
+		return CidercoreApi.sections();
 	}
 }
