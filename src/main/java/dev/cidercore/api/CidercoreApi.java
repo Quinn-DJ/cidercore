@@ -113,4 +113,63 @@ public final class CidercoreApi {
     public static @Nullable SectionRenderer sections() {
         return dev.cidercore.backend.section.MetalSectionRenderer.acquire();
     }
+
+    // ---- additive 0.4.x: module-owned GPU resources ----
+
+    /**
+     * Creates a texture directly on the backend, including 2D array textures ({@code layers > 1}), which the game's
+     * frontend currently rejects. Returns {@code null} when no Metal device exists.
+     */
+    public static com.mojang.renderpearl.api.textures.@Nullable GpuTexture createTexture(final String label,
+        @com.mojang.renderpearl.api.textures.GpuTexture.Usage final int usage, final com.mojang.renderpearl.api.GpuFormat format,
+        final int width, final int height, final int layers, final int mipLevels) {
+        dev.cidercore.backend.MetalDevice device = dev.cidercore.backend.MetalDevice.current;
+        return device == null ? null : device.createTexture(label, usage, format, width, height, layers, mipLevels);
+    }
+
+    /** A view covering every mip level of a texture created through {@link #createTexture}. */
+    public static com.mojang.renderpearl.api.textures.@Nullable GpuTextureView createTextureView(
+        final com.mojang.renderpearl.api.textures.GpuTexture texture) {
+        dev.cidercore.backend.MetalDevice device = dev.cidercore.backend.MetalDevice.current;
+        return device == null || texture == null ? null : device.createTextureView(texture, 0, texture.getMipLevels());
+    }
+
+    /** A sampler for a module texture. */
+    public static com.mojang.renderpearl.api.textures.@Nullable GpuSampler createSampler(
+        final com.mojang.renderpearl.api.textures.AddressMode addressU,
+        final com.mojang.renderpearl.api.textures.AddressMode addressV,
+        final com.mojang.renderpearl.api.textures.FilterMode minFilter,
+        final com.mojang.renderpearl.api.textures.FilterMode magFilter, final int maxAnisotropy,
+        final java.util.OptionalDouble maxLod) {
+        dev.cidercore.backend.MetalDevice device = dev.cidercore.backend.MetalDevice.current;
+        return device == null ? null : device.createSampler(addressU, addressV, minFilter, magFilter, maxAnisotropy, maxLod);
+    }
+
+    /** A GPU buffer initialised from {@code data}. */
+    public static com.mojang.renderpearl.api.buffers.@Nullable GpuBuffer createBuffer(final String label,
+        @com.mojang.renderpearl.api.buffers.GpuBuffer.Usage final int usage, final java.nio.ByteBuffer data) {
+        dev.cidercore.backend.MetalDevice device = dev.cidercore.backend.MetalDevice.current;
+        return device == null ? null : device.createBuffer(() -> label, usage, data);
+    }
+
+    /** A batched uploader for module textures (call {@link TextureUploader#submit()} before the frame). */
+    public static @Nullable TextureUploader createUploader() {
+        dev.cidercore.backend.MetalDevice device = dev.cidercore.backend.MetalDevice.current;
+        if (device == null) {
+            return null;
+        }
+        dev.cidercore.backend.MetalCommandEncoder encoder = device.createCommandEncoder();
+        return new TextureUploader() {
+            @Override
+            public void upload(final com.mojang.renderpearl.api.textures.GpuTexture texture, final java.nio.ByteBuffer rgba,
+                final int mipLevel, final int layer, final int x, final int y, final int width, final int height) {
+                encoder.writeToTexture(texture, rgba, mipLevel, layer, x, y, width, height);
+            }
+
+            @Override
+            public void submit() {
+                encoder.submit();
+            }
+        };
+    }
 }
