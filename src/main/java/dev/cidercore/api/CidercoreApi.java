@@ -10,7 +10,8 @@ import dev.cidercore.backend.CidercoreRenderTypes;
  *
  * <p>Children declare {@code depends: {"cidercore": ">=... <..."}} in their fabric.mod.json and should also check
  * {@link #API_VERSION} (and, when using individual v2 features, {@link #supports(int)}) at runtime, failing with a
- * clean log message instead of a mixin crash on mismatch. See PLAN.md §2.4 for the staged API versions.</p>
+ * clean log message instead of a mixin crash on mismatch. See {@code cidercore/docs/render-extension-api.md} for the
+ * staged API versions.</p>
  *
  * <p>API history: v1 added the settings hub and the pipeline reload machinery; <b>v2</b> added the render-extension
  * surface ({@link #pipelines()}, {@link #renderTypes()}, {@link #frameStages()}) that lets a module register custom

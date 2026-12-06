@@ -8,7 +8,7 @@ import org.jspecify.annotations.Nullable;
  * <p>This is the minimal escape hatch the shader module needs while it still lives in the same
  * repository family: the current frame's command buffer, the device context handle, library
  * creation for its own shader sources, depth-state caching and deferred resource release. Later API
- * versions grow this into the full host API (see PLAN.md §2.4); it deliberately does not expose the
+ * versions grow this into the full host API; it deliberately does not expose the
  * renderpearl backend interfaces themselves.</p>
  */
 public interface MetalDeviceApi {

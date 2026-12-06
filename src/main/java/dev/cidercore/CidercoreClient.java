@@ -10,8 +10,8 @@ import org.slf4j.LoggerFactory;
 /**
  * Client entry point for the core mod.
  *
- * <p>B0 skeleton: this only boots the mod and logs the API version. The module registry and the
- * Metal backend bootstrap arrive in later batches (see PLAN.md §4.3).</p>
+ * <p>Boots the mod, logs the API version and hands control to the core's module registry and
+ * Metal backend bootstrap.</p>
  */
 public final class CidercoreClient implements ClientModInitializer {
 	public static final String MOD_ID = "cidercore";
