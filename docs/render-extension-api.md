@@ -105,7 +105,19 @@ CidercoreApi.pipelines().register(TERRAIN, ExampleClient.class,
 * **Includes are not part of v2.** `#include` files are still resolved by the game from resource packs only; modules
   should inline what they need or ship a resource pack. (A later API version can extend the source to includes.)
 
-### 2.4 `addReloadListener(Runnable)`
+### 2.4 `compiled(Identifier)` — the drawable handle
+
+```java
+CompiledRenderPipeline compiled = CidercoreApi.pipelines().compiled(MyPipelines.TERRAIN_ID);
+if (compiled != null) {
+    pass.setPipeline(compiled);
+}
+```
+
+Compiled by the game's shader reload (`RenderSystem.getCompiledPipelineNullable`), `null` while it has not compiled
+or after a failed compile. Look it up every frame; the handle is invalidated by the next reload.
+
+### 2.5 `addReloadListener(Runnable)`
 
 ```java
 CidercoreApi.pipelines().addReloadListener(renderer::onShaderReload);

@@ -30,6 +30,23 @@ public interface SectionRenderer extends AutoCloseable {
 	 */
 	void draw(RenderPass pass);
 
+	/**
+	 * Like {@link #draw}, but first binds the core-owned camera uniform from the frame state. The module's pipeline
+	 * declares one uniform block named {@code SectionCamera} at 144 bytes in std140 layout:
+	 *
+	 * <pre>{@code
+	 * layout(std140) uniform SectionCamera {
+	 *     mat4 Projection;    // 16 floats, column-major
+	 *     mat4 ViewRotation;  // 16 floats, column-major
+	 *     vec4 CameraPos;     // camera block position + fractional offset (w = 1)
+	 * };
+	 * }</pre>
+	 *
+	 * <p>Shader math: {@code gl_Position = Projection * ViewRotation * vec4(sectionLocalPos + SectionPos - CameraPos.xyz, 1)}.
+	 * A pipeline without that uniform must use {@link #draw(RenderPass)} instead.</p>
+	 */
+	void draw(RenderPass pass, net.minecraft.client.renderer.state.level.LevelRenderState state);
+
 	@Override
 	void close();
 }

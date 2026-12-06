@@ -1,6 +1,6 @@
 # Section drawing ADR — core-side section draw list (API v3)
 
-Status: **decided 2026-12-06; Phase 1 and Phase 2 implemented and validated** (cidercore `0.4.0` / `API_VERSION=3`).
+Status: **decided 2026-12-06; Phase 1, 2 and the Phase 4 render additions are implemented and validated** (cidercore `0.4.0` / `API_VERSION=3`).
 Consumers: `vista` (LOD terrain) and any module that draws many small, independently-placed geometry chunks.
 
 ---
@@ -164,6 +164,21 @@ green.
 
 Culling halves the submitted set at 3 draws and lowers the build p50 (the frustum/distance tests are cheaper than
 packing the extra 5k commands). Evidence: `docs/screenshots/vista/phase2/README.md` in the umbrella workspace.
+
+## 7b. Phase 4 additions (module pipelines can draw)
+
+Two additive pieces made a module pipeline usable, without a version bump:
+
+* **`PipelineRegistrar.compiled(Identifier)`** — the compiled handle from
+  `RenderSystem.getCompiledPipelineNullable(pipeline)`, looked up per frame after a shader reload. Modules call
+  `RenderPass.setPipeline(compiled)`.
+* **`SectionRenderer.draw(RenderPass, LevelRenderState)`** — the core owns a 144-byte camera UBO (std140:
+  `mat4 Projection`, `mat4 ViewRotation`, `vec4 CameraPos`), writes it from the frame state and binds it under the
+  name `SectionCamera`; a module pipeline declares that one uniform block and needs no device access.
+
+A module's section pipeline therefore declares: vertex binding 0 = section-local geometry, binding 1 = the same
+16-byte per-instance record, one `SectionCamera` uniform block, depth test enabled. Vista's `vista:lod_terrain`
+pipeline is the reference implementation.
 
 ## 8. Risks
 

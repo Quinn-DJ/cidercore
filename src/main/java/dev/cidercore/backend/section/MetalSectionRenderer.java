@@ -34,6 +34,7 @@ public final class MetalSectionRenderer implements SectionRenderer {
 	private final MetalSectionDrawList list = new MetalSectionDrawList();
 	private final MetalBuffer instanceBuffer;
 	private final MetalBuffer commandBuffer;
+	private final MetalBuffer cameraBuffer;
 	private final int maxSections;
 	private final ByteBuffer instanceView;
 	private final ByteBuffer commandView;
@@ -53,6 +54,7 @@ public final class MetalSectionRenderer implements SectionRenderer {
 		this.commandBuffer = (MetalBuffer) device.createBuffer(
 			() -> "cidercore section commands", GpuBuffer.USAGE_INDIRECT_PARAMETERS, (long) maxSections * SectionPacker.COMMAND_BYTES
 		);
+		this.cameraBuffer = (MetalBuffer) device.createBuffer(() -> "cidercore section camera", GpuBuffer.USAGE_UNIFORM, CAMERA_BYTES);
 		this.instanceView = MemoryUtil.memByteBuffer(this.instanceBuffer.contents(), maxSections * SectionPacker.INSTANCE_BYTES);
 		this.commandView = MemoryUtil.memByteBuffer(this.commandBuffer.contents(), maxSections * SectionPacker.COMMAND_BYTES);
 	}
@@ -80,6 +82,35 @@ public final class MetalSectionRenderer implements SectionRenderer {
 	@Override
 	public SectionDrawList list() {
 		return this.list;
+	}
+
+	/** std140: mat4 projection + mat4 viewRotation + vec4 cameraPos. */
+	private static final int CAMERA_BYTES = 144;
+
+	@Override
+	public void draw(final RenderPass pass, final net.minecraft.client.renderer.state.level.LevelRenderState state) {
+		var camera = state.cameraRenderState;
+		if (camera == null || camera.projectionMatrix == null || camera.viewRotationMatrix == null) {
+			this.draw(pass);
+			return;
+		}
+		java.nio.ByteBuffer view = MemoryUtil.memByteBuffer(this.cameraBuffer.contents(), CAMERA_BYTES);
+		writeMatrix(view, 0, camera.projectionMatrix);
+		writeMatrix(view, 64, camera.viewRotationMatrix);
+		view.putFloat(128, (float) camera.pos.x);
+		view.putFloat(132, (float) camera.pos.y);
+		view.putFloat(136, (float) camera.pos.z);
+		view.putFloat(140, 1.0F);
+		pass.setUniform("SectionCamera", this.cameraBuffer.slice());
+		this.draw(pass);
+	}
+
+	private static void writeMatrix(final java.nio.ByteBuffer destination, final int offset, final org.joml.Matrix4f matrix) {
+		for (int column = 0; column < 4; column++) {
+			for (int row = 0; row < 4; row++) {
+				destination.putFloat(offset + (column * 4 + row) * 4, matrix.get(column, row));
+			}
+		}
 	}
 
 	@Override
@@ -180,6 +211,7 @@ public final class MetalSectionRenderer implements SectionRenderer {
 		this.arena.close();
 		this.instanceBuffer.close();
 		this.commandBuffer.close();
+		this.cameraBuffer.close();
 		if (instance == this) {
 			instance = null;
 		}

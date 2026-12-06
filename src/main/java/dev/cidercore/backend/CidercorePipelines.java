@@ -1,5 +1,6 @@
 package dev.cidercore.backend;
 
+import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.ShaderType;
 import dev.cidercore.api.PipelineRegistrar;
@@ -73,6 +74,19 @@ public final class CidercorePipelines implements PipelineRegistrar {
         }
         this.pipelineSnapshot = List.copyOf(pipelines);
         LOGGER.info("Cidercore: registered render pipeline {} (optional; GLSL from {})", location, describeSource(source));
+    }
+
+    @Override
+    public @org.jspecify.annotations.Nullable CompiledRenderPipeline compiled(final Identifier pipelineId) {
+        Registration registration = this.registrations.get(pipelineId);
+        if (registration == null) {
+            return null;
+        }
+        try {
+            return com.mojang.blaze3d.systems.RenderSystem.getCompiledPipelineNullable(registration.pipeline());
+        } catch (RuntimeException exception) {
+            return null;
+        }
     }
 
     @Override

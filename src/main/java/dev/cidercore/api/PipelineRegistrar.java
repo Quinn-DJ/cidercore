@@ -1,5 +1,8 @@
 package dev.cidercore.api;
 
+import org.jspecify.annotations.Nullable;
+
+import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 
 /**
@@ -65,4 +68,12 @@ public interface PipelineRegistrar {
      * disabled; it never breaks the reload or the frame.</p>
      */
     void addReloadListener(Runnable listener);
+
+    /**
+     * The compiled handle for a pipeline registered through this registrar, or {@code null} while it has not compiled
+     * (or failed to). Valid until the next shader reload; look it up at draw time, do not cache it across reloads.
+     * Use it with {@code RenderPass#setPipeline}.
+     */
+    @Nullable
+    CompiledRenderPipeline compiled(net.minecraft.resources.Identifier pipelineId);
 }

@@ -15,6 +15,12 @@
   frustum; `addCulled` frustum- and distance-culls one section (returning the picked LOD index for the multi-level
   variant) and `SectionStats` now carries `culled`. `-Dcidercore.sectionStats=true` logs
   `submitted/culled/groups/commands/build/drawn` every 120 frames.
+- **Compiled pipeline lookup for modules.** `PipelineRegistrar.compiled(Identifier)` returns the
+  `CompiledRenderPipeline` for a registered pipeline (looked up per frame; invalidated by the next shader reload), so a
+  module can `RenderPass.setPipeline` its own pipeline.
+- **Camera uniform for the section path.** `SectionRenderer.draw(RenderPass, LevelRenderState)` writes the core-owned
+  144-byte `SectionCamera` uniform (std140: projection, view rotation, camera position) and binds it, so section
+  pipelines need no device access for the camera.
 - Dev-only harness `-Dcidercore.sectionTest=N` (`dev.cidercore.debug.SectionTestScene`) that draws N synthetic
   sections with the vanilla terrain pipeline; `-Dcidercore.sectionTest.shot=true` requests a screenshot and exits.
 
