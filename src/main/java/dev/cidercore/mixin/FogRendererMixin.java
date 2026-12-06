@@ -41,9 +41,20 @@ public class FogRendererMixin {
 		if (data == null) {
 			return;
 		}
-		if (CidercoreFog.lodActive() && !CidercoreFog.disabled()) {
+		if (CidercoreFog.disabled()) {
+			// Vanilla fog is off for this user: the LOD shader must not fog either, otherwise distant LOD turns into
+			// a flat sky-coloured wall.
+			data.renderDistanceStart = 0.0F;
+			data.renderDistanceEnd = 0.0F;
+			CidercoreFog.captureFrameFog(data.color.x, data.color.y, data.color.z, data.color.w, 0.0F, 0.0F);
+			return;
+		}
+		if (CidercoreFog.lodActive()) {
 			data.renderDistanceStart = CidercoreFog.lodStart();
 			data.renderDistanceEnd = CidercoreFog.lodEnd();
+			CidercoreFog.captureFrameFog(data.color.x, data.color.y, data.color.z, data.color.w,
+				data.renderDistanceStart, data.renderDistanceEnd);
+			return;
 		}
 		CidercoreFog.captureFrameFog(data.color.x, data.color.y, data.color.z, data.color.w,
 			data.renderDistanceStart, data.renderDistanceEnd);
