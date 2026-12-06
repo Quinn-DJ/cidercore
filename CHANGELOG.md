@@ -18,6 +18,7 @@
 - **Compiled pipeline lookup for modules.** `PipelineRegistrar.compiled(Identifier)` returns the
   `CompiledRenderPipeline` for a registered pipeline (looked up per frame; invalidated by the next shader reload), so a
   module can `RenderPass.setPipeline` its own pipeline.
+- **Default section arena raised again.** 384 MB vertices / 96 MB indices to fit 28-byte textured vertices.
 - **Camera uniform for the section path.** `SectionRenderer.draw(RenderPass, LevelRenderState)` writes the core-owned
   144-byte `SectionCamera` uniform (std140: projection, view rotation, camera position) and binds it, so section
   pipelines need no device access for the camera.

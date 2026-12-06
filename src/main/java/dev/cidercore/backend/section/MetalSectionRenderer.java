@@ -47,8 +47,8 @@ public final class MetalSectionRenderer implements SectionRenderer {
 
 	private MetalSectionRenderer(final MetalDevice device, final int maxSections) {
 		this.maxSections = maxSections;
-		long vertexBytes = Long.getLong("cidercore.sections.vertexBytes", 192L << 20);
-		long indexBytes = Long.getLong("cidercore.sections.indexBytes", 64L << 20);
+		long vertexBytes = Long.getLong("cidercore.sections.vertexBytes", 384L << 20);
+		long indexBytes = Long.getLong("cidercore.sections.indexBytes", 96L << 20);
 		this.arena = new MetalSectionArena(device, vertexBytes, indexBytes);
 		this.instanceBuffer = (MetalBuffer) device.createBuffer(() -> "cidercore section instances", GpuBuffer.USAGE_VERTEX, (long) maxSections * SectionPacker.INSTANCE_BYTES);
 		this.commandBuffer = (MetalBuffer) device.createBuffer(
