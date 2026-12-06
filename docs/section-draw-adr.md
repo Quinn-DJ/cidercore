@@ -110,8 +110,8 @@ the vanilla terrain pipeline that is already current at `AFTER_OPAQUE`, with geo
 
 | Buffer | Usage | Capacity (default) |
 | --- | --- | --- |
-| vertices | `USAGE_VERTEX` | 64 MB |
-| indices | `USAGE_INDEX` | 16 MB |
+| vertices | `USAGE_VERTEX` | 192 MB (`-Dcidercore.sections.vertexBytes`) |
+| indices | `USAGE_INDEX` | 64 MB (`-Dcidercore.sections.indexBytes`) |
 | instances | `USAGE_VERTEX` | 65 536 records × 16 B |
 | commands | `USAGE_INDIRECT_PARAMETERS` | 65 536 × 20 B |
 
