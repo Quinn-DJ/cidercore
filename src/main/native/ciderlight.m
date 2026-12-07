@@ -629,7 +629,8 @@ EXPORT void mc_profile_peaks(char *buf, int len) {
 @end
 
 // Returns a +1 retained holder (release it with mc_release), or NULL when MetalFX will not take these formats/sizes.
-EXPORT void *mc_fx_temporal_create(void *ctxPtr, int inW, int inH, int outW, int outH, int colorFormat, int depthFormat, int outputFormat) {
+EXPORT void *mc_fx_temporal_create(void *ctxPtr, int inW, int inH, int outW, int outH, int colorFormat, int depthFormat, int outputFormat,
+                                   int jitteredMotionVectors) {
     @autoreleasepool {
         MCContext *ctx = BORROW(MCContext *, ctxPtr);
         MTLPixelFormat color = mc_pixel_format(colorFormat);
@@ -648,10 +649,17 @@ EXPORT void *mc_fx_temporal_create(void *ctxPtr, int inW, int inH, int outW, int
         d.inputHeight = (NSUInteger)inH;
         d.outputWidth = (NSUInteger)outW;
         d.outputHeight = (NSUInteger)outH;
+        // Our motion vectors come from the same jittered matrices the frame was drawn with, so they carry the
+        // frame-to-frame jitter difference; macOS 27 can take it back out with the jitter offsets given per frame.
+        if (@available(macOS 27.0, *)) {
+            d.jitteredMotionVectorsEnabled = jitteredMotionVectors != 0;
+        }
         id<MTLFXTemporalScaler> scaler = [d newTemporalScalerWithDevice:ctx.device];
         if (scaler == nil) {
             return NULL;
         }
+        // The level projection is reversed-Z (probe: z_ndc 0.05 at 1 block, ~0 at 1000), so 0 is the far plane.
+        scaler.depthReversed = YES;
         MCFxTemporal *holder = [MCFxTemporal new];
         holder.scaler = scaler;
         return (void *)CFBridgingRetain(holder);

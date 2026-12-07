@@ -105,7 +105,7 @@ public final class MetalNative {
             frameTiming = fn("mc_frame_timing", v(ADDRESS));
             textureCreate = fn("mc_texture_create", r(P, P, I, I, I, I, I, I));
             textureFormat = fn("mc_texture_format", r(I, P), CRITICAL);
-            fxTemporalCreate = fn("mc_fx_temporal_create", r(P, P, I, I, I, I, I, I, I));
+            fxTemporalCreate = fn("mc_fx_temporal_create", r(P, P, I, I, I, I, I, I, I, I));
             fxTemporalEncode = fn("mc_fx_temporal_encode", v(P, P, P, P, P, P, JAVA_FLOAT, JAVA_FLOAT, I));
             texture3DCreate = fn("mc_texture3d_create", r(P, P, I, I, I, I, I, I));
             textureView = fn("mc_texture_view", r(P, P, I, I));
@@ -424,10 +424,13 @@ public final class MetalNative {
      * `outW`x`outH` target, or 0 when MetalFX will not take these formats. Release with {@link #release}.
      */
     public static long fxTemporalCreate(
-        long ctx, int inW, int inH, int outW, int outH, int colorFormat, int depthFormat, int outputFormat
+        long ctx, int inW, int inH, int outW, int outH, int colorFormat, int depthFormat, int outputFormat,
+        boolean jitteredMotionVectors
     ) {
         try {
-            return (long) Handles.fxTemporalCreate.invokeExact(ctx, inW, inH, outW, outH, colorFormat, depthFormat, outputFormat);
+            return (long) Handles.fxTemporalCreate.invokeExact(
+                ctx, inW, inH, outW, outH, colorFormat, depthFormat, outputFormat, jitteredMotionVectors ? 1 : 0
+            );
         } catch (Throwable t) {
             throw rethrow(t);
         }
