@@ -153,6 +153,11 @@ public final class CidercoreApi {
     }
 
     /** A batched uploader for module textures (call {@link TextureUploader#submit()} before the frame). */
+    /** Creates a worker-pool build queue with a render-thread completion drain. */
+    public static SectionBuildQueue createBuildQueue(final String name, final int threads) {
+        return new SectionBuildQueue(name, threads);
+    }
+
     public static @Nullable TextureUploader createUploader() {
         dev.cidercore.backend.MetalDevice device = dev.cidercore.backend.MetalDevice.current;
         if (device == null) {
