@@ -31,7 +31,7 @@
 
 - `API_VERSION` is now **3**. The v2 surface (`pipelines()`, `renderTypes()`, `frameStages()`) is unchanged, so
   modules compiled against v2 keep working; new modules should gate on capability bits.
-- Contract: `docs/section-draw-adr.md`; Phase 1 evidence: `docs/screenshots/vista/phase1/README.md`.
+- Contract: `docs/section-draw-adr.md`.
 
 ## 0.3.0 — unreleased
 

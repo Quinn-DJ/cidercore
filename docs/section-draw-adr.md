@@ -1,7 +1,7 @@
 # Section drawing ADR — core-side section draw list (API v3)
 
 Status: **decided 2026-12-06; Phase 1, 2 and the Phase 4 render additions are implemented and validated** (cidercore `0.4.0` / `API_VERSION=3`).
-Consumers: `vista` (LOD terrain) and any module that draws many small, independently-placed geometry chunks.
+Consumers: any module that draws many small, independently-placed geometry chunks (for example an LOD terrain renderer).
 
 ---
 
@@ -146,7 +146,7 @@ Measured with `-Dcidercore.sectionTest=N` on the M3 dev client (`-PcoreOnly`, va
 
 The flat 32×32 / 100×100 checkerboard fields tile without gaps, seams or Z-fighting, and depth matches the main pass
 (the field correctly occludes and is occluded by world geometry). Evidence and reproduce commands:
-`docs/screenshots/vista/phase1/README.md` (in the umbrella workspace).
+the umbrella workspace's section-draw benchmark.
 
 Headless tests cover the allocator (alignment, coalescing, exhaustion), the record packing (instance 16 B, command
 20 B), the draw-list grouping and the culling (frustum behind-camera, distance budget, LOD pick); `:cidercore:build` is
@@ -163,7 +163,7 @@ green.
 | culling | 4992 | 5008 | 3 | 202 µs | 492 µs | 0.65 MB |
 
 Culling halves the submitted set at 3 draws and lowers the build p50 (the frustum/distance tests are cheaper than
-packing the extra 5k commands). Evidence: `docs/screenshots/vista/phase2/README.md` in the umbrella workspace.
+packing the extra 5k commands). Evidence: the umbrella workspace's section-draw benchmark.
 
 ## 7b. Phase 4 additions (module pipelines can draw)
 
@@ -177,7 +177,7 @@ Two additive pieces made a module pipeline usable, without a version bump:
   name `SectionCamera`; a module pipeline declares that one uniform block and needs no device access.
 
 A module's section pipeline therefore declares: vertex binding 0 = section-local geometry, binding 1 = the same
-16-byte per-instance record, one `SectionCamera` uniform block, depth test enabled. Vista's `vista:lod_terrain`
+16-byte per-instance record, one `SectionCamera` uniform block, depth test enabled. A module's `lod_terrain`
 pipeline is the reference implementation.
 
 ## 8. Risks
