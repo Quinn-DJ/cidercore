@@ -630,7 +630,7 @@ EXPORT void mc_profile_peaks(char *buf, int len) {
 
 // Returns a +1 retained holder (release it with mc_release), or NULL when MetalFX will not take these formats/sizes.
 EXPORT void *mc_fx_temporal_create(void *ctxPtr, int inW, int inH, int outW, int outH, int colorFormat, int depthFormat, int outputFormat,
-                                   int jitteredMotionVectors) {
+                                   int jitteredMotionVectors, int reactiveFormat) {
     @autoreleasepool {
         MCContext *ctx = BORROW(MCContext *, ctxPtr);
         MTLPixelFormat color = mc_pixel_format(colorFormat);
@@ -654,6 +654,13 @@ EXPORT void *mc_fx_temporal_create(void *ctxPtr, int inW, int inH, int outW, int
         if (@available(macOS 27.0, *)) {
             d.jitteredMotionVectorsEnabled = jitteredMotionVectors != 0;
         }
+        // A per-pixel "ignore history" mask for what has no motion vectors (entities, particles, the held item).
+        if (@available(macOS 14.4, *)) {
+            if (reactiveFormat >= 0) {
+                d.reactiveMaskTextureEnabled = YES;
+                d.reactiveMaskTextureFormat = mc_pixel_format(reactiveFormat);
+            }
+        }
         id<MTLFXTemporalScaler> scaler = [d newTemporalScalerWithDevice:ctx.device];
         if (scaler == nil) {
             return NULL;
@@ -667,7 +674,7 @@ EXPORT void *mc_fx_temporal_create(void *ctxPtr, int inW, int inH, int outW, int
 }
 
 EXPORT void mc_fx_temporal_encode(void *framePtr, void *scalerPtr, void *color, void *depth, void *motion, void *output,
-                                  float jitterX, float jitterY, int reset) {
+                                  void *reactive, float jitterX, float jitterY, int reset) {
     MCFrame *frame = BORROW(MCFrame *, framePtr);
     MCFxTemporal *holder = BORROW(MCFxTemporal *, scalerPtr);
     id<MTLFXTemporalScaler> scaler = holder.scaler;
@@ -678,6 +685,11 @@ EXPORT void mc_fx_temporal_encode(void *framePtr, void *scalerPtr, void *color, 
     scaler.depthTexture = BORROW(id<MTLTexture>, depth);
     scaler.motionTexture = BORROW(id<MTLTexture>, motion);
     scaler.outputTexture = BORROW(id<MTLTexture>, output);
+    if (@available(macOS 14.4, *)) {
+        if (reactive != NULL) {
+            scaler.reactiveMaskTexture = BORROW(id<MTLTexture>, reactive);
+        }
+    }
     scaler.jitterOffsetX = jitterX;
     scaler.jitterOffsetY = jitterY;
     scaler.motionVectorScaleX = 1.0f;
