@@ -78,6 +78,7 @@ public final class MetalNative {
         static MethodHandle passSetBytes, passSetBuffer, passSetTexture, samplerCreateCompare, layerDisplayTiming, pacingTake;
         static MethodHandle profileEnable, profileLabel, profileTrace, profileReport, profilePeaks, traceStats, traceEnable;
         static MethodHandle mediaTime, traceFrameInput, traceFrameRead, traceInputTake, frameTiming;
+        static MethodHandle fxTemporalCreate, fxTemporalEncode, textureFormat;
 
         static void init() {
             release = fn("mc_release", v(P), CRITICAL);
@@ -103,6 +104,9 @@ public final class MetalNative {
             traceInputTake = fn("mc_trace_input_take", v(ADDRESS));
             frameTiming = fn("mc_frame_timing", v(ADDRESS));
             textureCreate = fn("mc_texture_create", r(P, P, I, I, I, I, I, I));
+            textureFormat = fn("mc_texture_format", r(I, P), CRITICAL);
+            fxTemporalCreate = fn("mc_fx_temporal_create", r(P, P, I, I, I, I, I, I, I));
+            fxTemporalEncode = fn("mc_fx_temporal_encode", v(P, P, P, P, P, P, JAVA_FLOAT, JAVA_FLOAT, I));
             texture3DCreate = fn("mc_texture3d_create", r(P, P, I, I, I, I, I, I));
             textureView = fn("mc_texture_view", r(P, P, I, I));
             textureBufferView = fn("mc_texture_buffer_view", r(P, P, JAVA_LONG, JAVA_LONG, I));
@@ -401,6 +405,40 @@ public final class MetalNative {
             MemorySegment seg = arena.allocate(JAVA_LONG, out.length);
             Handles.traceStats.invokeExact(seg);
             MemorySegment.copy(seg, JAVA_LONG, 0L, out, 0, out.length);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /** The Metal pixel format of a texture handle (0 when it is not a texture). */
+    public static int textureFormat(long texture) {
+        try {
+            return (int) Handles.textureFormat.invokeExact(texture);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /**
+     * A MetalFX temporal scaler (TAA + upscaling) for `inW`x`inH` color/depth/motion rendered into an
+     * `outW`x`outH` target, or 0 when MetalFX will not take these formats. Release with {@link #release}.
+     */
+    public static long fxTemporalCreate(
+        long ctx, int inW, int inH, int outW, int outH, int colorFormat, int depthFormat, int outputFormat
+    ) {
+        try {
+            return (long) Handles.fxTemporalCreate.invokeExact(ctx, inW, inH, outW, outH, colorFormat, depthFormat, outputFormat);
+        } catch (Throwable t) {
+            throw rethrow(t);
+        }
+    }
+
+    /** Encodes one temporal upscale/resolve into the frame's command buffer. */
+    public static void fxTemporalEncode(
+        long frame, long scaler, long color, long depth, long motion, long output, float jitterX, float jitterY, boolean reset
+    ) {
+        try {
+            Handles.fxTemporalEncode.invokeExact(frame, scaler, color, depth, motion, output, jitterX, jitterY, reset ? 1 : 0);
         } catch (Throwable t) {
             throw rethrow(t);
         }

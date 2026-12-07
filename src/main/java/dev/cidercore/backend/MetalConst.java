@@ -18,6 +18,12 @@ public final class MetalConst {
     public static final int STAGE_VERTEX = 1;
     public static final int STAGE_FRAGMENT = 2;
 
+    /**
+     * Not a renderpearl ordinal: {@code RG16Float}, the motion-vector format MetalFX takes. Passed to
+     * {@link MetalNative#textureCreate} like any other format id; the native table maps it separately.
+     */
+    public static final int MOTION_FORMAT = 1000;
+
     private MetalConst() {
     }
 

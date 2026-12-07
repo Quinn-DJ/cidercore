@@ -11,6 +11,7 @@
 // file maps to the real Metal enums so the Java side never hardcodes Metal enum values.
 
 #import <Metal/Metal.h>
+#import <MetalFX/MetalFX.h>
 #import <QuartzCore/QuartzCore.h>
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
@@ -31,6 +32,8 @@
 
 static MTLPixelFormat mc_pixel_format(int f) {
     switch (f) {
+        // Ciderlight-only id (not a renderpearl ordinal): RG16Float, the motion-vector format MetalFX requires.
+        case 1000: return MTLPixelFormatRG16Float;
         case 0: return MTLPixelFormatR8Unorm;
         case 1: return MTLPixelFormatR8Snorm;
         case 2: return MTLPixelFormatRG8Unorm;
@@ -610,6 +613,75 @@ EXPORT void mc_profile_peaks(char *buf, int len) {
             mc_profile_slowest = nil;
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// MetalFX temporal (TAA + upscaling). The scaler keeps its own history; the caller supplies the world color at render
+// scale, the depth of that pass, the motion vectors (RG16Float, pixels of the color texture, pointing to where each
+// pixel was in the previous frame, MetalFX's own convention with motionVectorScale = 1), the subpixel jitter the frame
+// was rendered with, and a reset flag for camera cuts, resizes and setting changes.
+
+@interface MCFxTemporal : NSObject
+@property(nonatomic, strong) id<MTLFXTemporalScaler> scaler;
+@end
+
+@implementation MCFxTemporal
+@end
+
+// Returns a +1 retained holder (release it with mc_release), or NULL when MetalFX will not take these formats/sizes.
+EXPORT void *mc_fx_temporal_create(void *ctxPtr, int inW, int inH, int outW, int outH, int colorFormat, int depthFormat, int outputFormat) {
+    @autoreleasepool {
+        MCContext *ctx = BORROW(MCContext *, ctxPtr);
+        MTLPixelFormat color = mc_pixel_format(colorFormat);
+        MTLPixelFormat depth = mc_pixel_format(depthFormat);
+        MTLPixelFormat output = mc_pixel_format(outputFormat);
+        if (color == MTLPixelFormatInvalid || depth == MTLPixelFormatInvalid || output == MTLPixelFormatInvalid
+            || inW <= 0 || inH <= 0 || outW <= 0 || outH <= 0) {
+            return NULL;
+        }
+        MTLFXTemporalScalerDescriptor *d = [MTLFXTemporalScalerDescriptor new];
+        d.colorTextureFormat = color;
+        d.depthTextureFormat = depth;
+        d.motionTextureFormat = MTLPixelFormatRG16Float;
+        d.outputTextureFormat = output;
+        d.inputWidth = (NSUInteger)inW;
+        d.inputHeight = (NSUInteger)inH;
+        d.outputWidth = (NSUInteger)outW;
+        d.outputHeight = (NSUInteger)outH;
+        id<MTLFXTemporalScaler> scaler = [d newTemporalScalerWithDevice:ctx.device];
+        if (scaler == nil) {
+            return NULL;
+        }
+        MCFxTemporal *holder = [MCFxTemporal new];
+        holder.scaler = scaler;
+        return (void *)CFBridgingRetain(holder);
+    }
+}
+
+EXPORT void mc_fx_temporal_encode(void *framePtr, void *scalerPtr, void *color, void *depth, void *motion, void *output,
+                                  float jitterX, float jitterY, int reset) {
+    MCFrame *frame = BORROW(MCFrame *, framePtr);
+    MCFxTemporal *holder = BORROW(MCFxTemporal *, scalerPtr);
+    id<MTLFXTemporalScaler> scaler = holder.scaler;
+    if (scaler == nil || frame.commandBuffer == nil) {
+        return;
+    }
+    scaler.colorTexture = BORROW(id<MTLTexture>, color);
+    scaler.depthTexture = BORROW(id<MTLTexture>, depth);
+    scaler.motionTexture = BORROW(id<MTLTexture>, motion);
+    scaler.outputTexture = BORROW(id<MTLTexture>, output);
+    scaler.jitterOffsetX = jitterX;
+    scaler.jitterOffsetY = jitterY;
+    scaler.motionVectorScaleX = 1.0f;
+    scaler.motionVectorScaleY = 1.0f;
+    scaler.reset = reset != 0;
+    [scaler encodeToCommandBuffer:frame.commandBuffer];
+}
+
+// The Metal pixel format of a texture: the probe logs what the window target actually is.
+EXPORT int mc_texture_format(void *texPtr) {
+    id<MTLTexture> tex = BORROW(id<MTLTexture>, texPtr);
+    return tex != nil ? (int)tex.pixelFormat : 0;
 }
 
 EXPORT void mc_release(void *obj) {
