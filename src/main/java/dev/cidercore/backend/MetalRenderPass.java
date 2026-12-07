@@ -130,12 +130,16 @@ public class MetalRenderPass implements RenderPassBackend {
                 extension.finishMain(this.enc);
             }
         }
+        long span = HitchTrace.begin();
         MetalNative.passEnd(this.enc);
+        HitchTrace.end(HitchTrace.PASS, span);
     }
 
     /** Ends the encoder in the middle of the main pass (it is re-opened on the same targets). */
     void endForSplit() {
+        long span = HitchTrace.begin();
         MetalNative.passEnd(this.enc);
+        HitchTrace.end(HitchTrace.PASS, span);
     }
 
     @Override
@@ -175,7 +179,9 @@ public class MetalRenderPass implements RenderPassBackend {
     private void applyPipeline() {
         MetalRenderPipeline p = this.pipeline;
         if (p != null && this.appliedPipeline != p) {
+            long span = HitchTrace.begin();
             MetalNative.passSetPipeline(this.enc, p.stateFor(this.hasDepth, this.hand), p.depthState(), p.cull(), p.wireframe(), p.depthBias(), p.depthSlopeScale());
+            HitchTrace.end(HitchTrace.BIND, span);
             this.appliedPipeline = p;
         }
     }
@@ -235,7 +241,9 @@ public class MetalRenderPass implements RenderPassBackend {
             if (slot < this.vertexBuffers.length && this.vertexBuffers[slot] == handle && this.vertexOffsets[slot] == vertexBuffer.offset()) {
                 return;
             }
+            long span = HitchTrace.begin();
             MetalNative.passSetVertexBuffer(this.enc, slot, handle, vertexBuffer.offset());
+            HitchTrace.end(HitchTrace.BIND, span);
             if (slot < this.vertexBuffers.length) {
                 this.vertexBuffers[slot] = handle;
                 this.vertexOffsets[slot] = vertexBuffer.offset();
@@ -286,7 +294,9 @@ public class MetalRenderPass implements RenderPassBackend {
             if (this.main && p.terrainKind() == PipelineFlags.KIND_NONE && count > PipelineFlags.FIRST_FRAME_SLOT) {
                 this.frameSlotsTaken = true;
             }
+            long span = HitchTrace.begin();
             MetalNative.passBind(this.enc, count, this.bindings.kinds, this.bindings.stages, this.bindings.objects, this.bindings.samplers, this.bindings.offsets);
+            HitchTrace.end(HitchTrace.BIND, span);
         }
         this.dirtyUniforms = 0;
     }
@@ -316,7 +326,9 @@ public class MetalRenderPass implements RenderPassBackend {
             this.drawFan(null, 0L, vertexCount, instanceCount, firstVertex, firstInstance);
             return;
         }
+        long span = HitchTrace.begin();
         MetalNative.passDraw(this.enc, this.primitive, firstVertex, vertexCount, instanceCount, firstInstance);
+        HitchTrace.end(HitchTrace.DRAW, span);
     }
 
     @Override
@@ -353,9 +365,11 @@ public class MetalRenderPass implements RenderPassBackend {
             this.drawFan(ib, (long)firstIndex * this.indexSize, indexCount, instanceCount, vertexOffset, firstInstance);
             return;
         }
+        long span = HitchTrace.begin();
         MetalNative.passDrawIndexed(
             this.enc, this.primitive, indexCount, this.indexType, ib.handle(), (long)firstIndex * this.indexSize, instanceCount, vertexOffset, firstInstance
         );
+        HitchTrace.end(HitchTrace.DRAW, span);
     }
 
     @Override
@@ -363,9 +377,11 @@ public class MetalRenderPass implements RenderPassBackend {
         this.trace("multiDrawIndexed draws=" + drawCount + " inst=" + instanceCount);
         this.flushBindings();
         MetalBuffer ib = this.requireIndexBuffer();
+        long span = HitchTrace.begin();
         MetalNative.passMultiDrawIndexed(
             this.enc, this.primitive, MemorySegment.ofBuffer(drawParameters), drawCount, this.indexType, ib.handle(), 0L, instanceCount, firstInstance
         );
+        HitchTrace.end(HitchTrace.DRAW, span);
     }
 
     @Override
@@ -395,16 +411,20 @@ public class MetalRenderPass implements RenderPassBackend {
                 return;
             }
         }
+        long span = HitchTrace.begin();
         MetalNative.passDrawIndexedIndirect(
             this.enc, this.primitive, this.indexType, ib.handle(), 0L, ((MetalBuffer)commands.buffer()).handle(), commands.offset(), drawCount, 20
         );
+        HitchTrace.end(HitchTrace.DRAW, span);
     }
 
     @Override
     public void multiDraw(final IntBuffer drawParameters, final int instanceCount, final int firstInstance, final int drawCount) {
         this.trace("multiDraw draws=" + drawCount);
         this.flushBindings();
+        long span = HitchTrace.begin();
         MetalNative.passMultiDraw(this.enc, this.primitive, MemorySegment.ofBuffer(drawParameters), drawCount, instanceCount, firstInstance);
+        HitchTrace.end(HitchTrace.DRAW, span);
     }
 
     @Override
@@ -416,7 +436,9 @@ public class MetalRenderPass implements RenderPassBackend {
     public void drawIndirect(final GpuBufferSlice commands, final int drawCount) {
         this.trace("drawIndirect draws=" + drawCount);
         this.flushBindings();
+        long span = HitchTrace.begin();
         MetalNative.passDrawIndirect(this.enc, this.primitive, ((MetalBuffer)commands.buffer()).handle(), commands.offset(), drawCount, 16);
+        HitchTrace.end(HitchTrace.DRAW, span);
     }
 
     @Override
@@ -444,6 +466,7 @@ public class MetalRenderPass implements RenderPassBackend {
         if (!MAIN_CULL || casterOnly == null || casterOnly.isEmpty() || this.terrainCommands == 0L) {
             return false;
         }
+        long span = HitchTrace.begin();
         MetalRenderPipeline p = this.pipeline;
         long handle = ((MetalBuffer)commands.buffer()).handle();
         int runStart = 0;
@@ -463,14 +486,17 @@ public class MetalRenderPass implements RenderPassBackend {
             if (!keep) {
                 // Consecutive kept draws go out as one call.
                 if (d > runStart) {
+                    long runSpan = HitchTrace.begin();
                     MetalNative.passDrawIndexedIndirect(
                         this.enc, this.primitive, this.indexType, ib.handle(), 0L, handle, commands.offset() + runStart * 20L, d - runStart, 20
                     );
+                    HitchTrace.end(HitchTrace.TERRAIN, runSpan);
                     drawn += d - runStart;
                 }
                 runStart = d + 1;
             }
         }
+        HitchTrace.end(HitchTrace.FILTER, span);
         if (HitchTrace.ENABLED) {
             HitchTrace.mainSections(drawCount, drawn);
         }
@@ -517,6 +543,7 @@ public class MetalRenderPass implements RenderPassBackend {
         this.terrainCommands = commandsAddress;
         this.terrainSections = sectionsAddress;
         this.terrainSectionCount = sectionCount;
+        long span = HitchTrace.begin();
         extension.onTerrainDraw(new TerrainDraw(
             p.terrainKind(), shadowDesc, this.vertexBuffers[0], this.vertexOffsets[0], this.vertexBuffers[1], this.vertexOffsets[1], ib.handle(),
             this.indexType, ((MetalBuffer)commands.buffer()).handle(), commands.offset(), drawCount,
@@ -526,6 +553,7 @@ public class MetalRenderPass implements RenderPassBackend {
             ((MetalTextureView)atlas.view()).handle(), ((MetalSampler)atlas.sampler()).handle(),
             commandsAddress, sectionsAddress, sectionCount, p.sectionStride(), p.sectionPosOffset()
         ));
+        HitchTrace.end(HitchTrace.EXTENSION, span);
     }
 
     private void captureEntity(final MetalBuffer ib, final int indexCount, final int instanceCount, final int firstIndex, final int vertexOffset, final int firstInstance) {
@@ -544,12 +572,14 @@ public class MetalRenderPass implements RenderPassBackend {
         if (transforms == null || atlas == null) {
             return;
         }
+        long span = HitchTrace.begin();
         extension.onEntityDraw(new EntityDraw(
             shadowDesc, this.vertexBuffers[0], this.vertexOffsets[0], ib.handle(), this.indexType, indexCount, firstIndex, vertexOffset,
             instanceCount, firstInstance, ((MetalBuffer)transforms.buffer()).handle(), transforms.offset(),
             ((MetalTextureView)atlas.view()).handle(), ((MetalSampler)atlas.sampler()).handle(), p.isLitParticle(),
             p.isLitParticle() && extension.isParticleAtlas(atlas.view().texture()), p.isEmissiveLayer()
         ));
+        HitchTrace.end(HitchTrace.EXTENSION, span);
     }
 
     private void captureClouds(final MetalBuffer ib, final int indexCount, final int firstIndex, final int vertexOffset) {
@@ -564,10 +594,12 @@ public class MetalRenderPass implements RenderPassBackend {
         if (transforms == null || info == null || faces == 0L) {
             return;
         }
+        long span = HitchTrace.begin();
         extension.onCloudDraw(new CloudDraw(
             ib.handle(), this.indexType, indexCount, firstIndex, vertexOffset, ((MetalBuffer)transforms.buffer()).handle(), transforms.offset(),
             ((MetalBuffer)info.buffer()).handle(), info.offset(), faces
         ));
+        HitchTrace.end(HitchTrace.EXTENSION, span);
     }
 
     private MetalBuffer requireIndexBuffer() {

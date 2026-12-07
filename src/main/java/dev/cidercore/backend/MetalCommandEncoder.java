@@ -327,7 +327,9 @@ public class MetalCommandEncoder implements CommandEncoderBackend {
         if (MetalNative.GPU_PROFILE || HitchTrace.profiling()) {
             MetalNative.profileLabel(descriptor.label().get());
         }
+        long span = HitchTrace.begin();
         long enc = MetalNative.passBegin(frame, colors, mips, clearMask, clears, depth, depthMip, clearDepth, clearDepthValue, width, height);
+        HitchTrace.end(HitchTrace.PASS, span);
         boolean hand = extension != null && extension.isHandPass(descriptor);
         this.currentRenderPass = new MetalRenderPass(this.device, this, enc, descriptor.renderArea(), width, height, depthAttachment != null, main, hand);
         if (hand) {
@@ -348,11 +350,15 @@ public class MetalCommandEncoder implements CommandEncoderBackend {
         pass.endForSplit();
         FrameExtension extension = this.device.frameExtension();
         long frame = this.frame();
+        long extensionSpan = HitchTrace.begin();
         if (extension != null) {
             extension.snapshotOpaque(frame);
         }
+        HitchTrace.end(HitchTrace.EXTENSION, extensionSpan);
         MetalNative.profileLabel("Main (translucent)");
+        long span = HitchTrace.begin();
         long enc = MetalNative.passBegin(frame, new long[]{color}, new int[]{0}, 0, new float[4], depth, 0, false, 0.0, width, height);
+        HitchTrace.end(HitchTrace.PASS, span);
         if (extension != null) {
             extension.bindFrame(enc);
         }
@@ -451,9 +457,11 @@ public class MetalCommandEncoder implements CommandEncoderBackend {
         ((MetalBuffer)destination.buffer()).recordGpuWrite(
             this.currentSubmitIndex, destination.offset(), size, ((MetalBuffer)staging.buffer()).contents() + staging.offset()
         );
+        long span = HitchTrace.begin();
         MetalNative.blitCopyBuffer(
             this.rawFrame(), ((MetalBuffer)staging.buffer()).handle(), staging.offset(), ((MetalBuffer)destination.buffer()).handle(), destination.offset(), size
         );
+        HitchTrace.end(HitchTrace.COPY, span);
     }
 
     @Override
@@ -467,9 +475,11 @@ public class MetalCommandEncoder implements CommandEncoderBackend {
         ((MetalBuffer)target.buffer()).recordGpuWrite(
             this.currentSubmitIndex, target.offset(), source.length(), bytes != 0L && from.readableLength() >= source.length() ? bytes : 0L
         );
+        long span = HitchTrace.begin();
         MetalNative.blitCopyBuffer(
             this.rawFrame(), ((MetalBuffer)source.buffer()).handle(), source.offset(), ((MetalBuffer)target.buffer()).handle(), target.offset(), source.length()
         );
+        HitchTrace.end(HitchTrace.COPY, span);
     }
 
     @Override
@@ -483,10 +493,12 @@ public class MetalCommandEncoder implements CommandEncoderBackend {
             HitchTrace.upload(source.remaining());
         }
         GpuBufferSlice staging = this.transientMemory.uploadStaging(source, Math.max(16L, bpp), GpuBuffer.USAGE_COPY_SRC);
+        long span = HitchTrace.begin();
         MetalNative.blitBufferToTexture(
             this.frame(), ((MetalBuffer)staging.buffer()).handle(), staging.offset(), (long)width * bpp, (long)width * height * bpp,
             handle(destination), depthOrLayer, mipLevel, destX, destY, width, height
         );
+        HitchTrace.end(HitchTrace.COPY, span);
     }
 
     @Override
@@ -527,7 +539,9 @@ public class MetalCommandEncoder implements CommandEncoderBackend {
         final int sourceX, final int sourceY, final int width, final int height
     ) {
         this.checkNotInPass("copy textures");
+        long span = HitchTrace.begin();
         MetalNative.blitTextureToTexture(this.frame(), handle(source), handle(destination), mipLevel, sourceX, sourceY, destX, destY, width, height);
+        HitchTrace.end(HitchTrace.COPY, span);
     }
 
     // ---- sync and queries ----

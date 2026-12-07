@@ -35,10 +35,22 @@ public final class HitchTrace {
     public static final int DESTROY = 9;
     public static final int SECTIONS = 10;
     public static final int INPUT_WAIT = 11;
-    private static final int KINDS = 12;
+    /** Encoder work, timed around the native call itself: render passes, resource binds, draws, buffer copies. */
+    public static final int PASS = 12;
+    public static final int BIND = 13;
+    public static final int DRAW = 14;
+    public static final int COPY = 15;
+    /** The frame extension's hooks (prepareMain, bindFrame, endMain, per-draw capture). */
+    public static final int EXTENSION = 16;
+    /** The main pass dropping sections that are only in the list to cast shadows. */
+    public static final int FILTER = 17;
+    /** The terrain draw calls the filter emits (counted inside its own time as well). */
+    public static final int TERRAIN = 18;
+    private static final int KINDS = 19;
     private static final String[] NAMES = {
         "shader compile", "pipeline compile", "texture create", "drawable acquire", "drawable prefetch", "gpu wait (submit)", "gpu wait (fence)",
-        "shader passes", "client ticks", "destroys", "section selection", "waiting to read input"
+        "shader passes", "client ticks", "destroys", "section selection", "waiting to read input",
+        "render passes", "resource binds", "draw encoding", "buffer copies", "frame extension", "caster filtering", "terrain encodes"
     };
 
     private static Thread renderThread;
@@ -113,6 +125,21 @@ public final class HitchTrace {
         if (onRenderThread()) {
             frameNs[kind] += ns;
             frameCount[kind]++;
+        }
+    }
+
+    /**
+     * Starts a span on the render thread, to be closed with {@link #end}. Returns 0 when the trace is off, so a call
+     * site costs one predictable branch and two lines; the timer reads themselves are the cost when it is on.
+     */
+    public static long begin() {
+        return ENABLED ? System.nanoTime() : 0L;
+    }
+
+    /** Closes a span opened with {@link #begin}, counting it as `kind`. */
+    public static void end(final int kind, final long begin) {
+        if (ENABLED && begin != 0L) {
+            add(kind, System.nanoTime() - begin);
         }
     }
 
