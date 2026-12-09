@@ -11,8 +11,8 @@ import org.junit.jupiter.api.Test;
 /** The versioning contract modules check at runtime: API version and the capability bits. */
 class CidercoreApiTest {
     @Test
-    void apiVersionIsThree() {
-        assertEquals(3, CidercoreApi.API_VERSION, "v3 adds the section draw path; the v2 surface is unchanged");
+    void apiVersionIsFour() {
+        assertEquals(4, CidercoreApi.API_VERSION, "v4 updates TerrainDraw for MC 26.4 pulled terrain geometry");
     }
 
     @Test

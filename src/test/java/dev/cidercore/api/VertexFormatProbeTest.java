@@ -3,7 +3,7 @@ package dev.cidercore.api;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import com.mojang.renderpearl.api.vertex.VertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import org.junit.jupiter.api.Test;
 
 /** Guards the vertex layouts the section draw path and its test scene rely on. */
@@ -23,9 +23,10 @@ class VertexFormatProbeTest {
     @Test
     void chunkDataIsThePerInstanceSectionRecord() {
         VertexFormat format = DefaultVertexFormat.CHUNK_DATA_INSTANCED;
-        assertEquals(16, format.getVertexSize(), "the section record the renderer writes is 16 bytes");
+        assertEquals(24, format.getVertexSize(), "the section record the renderer writes is 24 bytes");
         assertEquals(1, format.getStepRate(), "section data must be per-instance");
         assertEquals(0, format.getElement("ChunkPosition").offset());
         assertEquals(12, format.getElement("ChunkVisibility").offset());
+        assertEquals(16, format.getElement("BufferStartOffsets").offset());
     }
 }
