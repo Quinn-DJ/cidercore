@@ -126,6 +126,12 @@ public class MetalRenderPass implements RenderPassBackend {
             }
         }
         this.invalidateBindings();
+        if (this.main) {
+            FrameExtension extension = this.extension();
+            if (extension != null) {
+                extension.bindFrame(this.enc);
+            }
+        }
     }
 
     boolean isMain() {
@@ -158,6 +164,12 @@ public class MetalRenderPass implements RenderPassBackend {
             }
         }
         this.invalidateBindings();
+        if (this.main) {
+            FrameExtension extension = this.extension();
+            if (extension != null) {
+                extension.bindFrame(this.enc);
+            }
+        }
     }
 
     void end() {
