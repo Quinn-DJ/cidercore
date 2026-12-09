@@ -14,6 +14,7 @@ import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 import com.mojang.renderpearl.backend.api.BackendRenderPipeline;
 import com.mojang.renderpearl.backend.api.GpuDeviceBackend;
 import com.mojang.renderpearl.backend.api.GpuSurfaceBackend;
@@ -63,7 +64,7 @@ public class MetalDevice implements GpuDeviceBackend, MetalDeviceApi {
             "Metal",
             1.0F,
             new DeviceLimits(16, 256, 16384, limits[0], Integer.MAX_VALUE, 8, Integer.MAX_VALUE),
-            new DeviceFeatures(true, true, true, false, true, true, true, true),
+            new DeviceFeatures(false, true, true, true, false, true, true, true, true),
             Set.of("MTLGPUFamilyApple" + (limits[3] != 0 ? "7" : "?"), limits[2] != 0 ? "UnifiedMemory" : "DiscreteMemory"),
             // Apple GPUs need the explicit-depth invariance path, same as the Vulkan backend on Apple Silicon.
             new HintsAndWorkarounds(false, false, true, false),
@@ -142,7 +143,7 @@ public class MetalDevice implements GpuDeviceBackend, MetalDeviceApi {
     }
 
     @Override
-    public GpuSurfaceBackend createSurface(final long windowHandle, final BooleanSupplier isIconified) {
+    public GpuSurfaceBackend createSurface(final long windowHandle, final BooleanSupplier isIconified, final boolean preferDxgiPresent) {
         return new MetalSurface(this, windowHandle);
     }
 
@@ -203,7 +204,7 @@ public class MetalDevice implements GpuDeviceBackend, MetalDeviceApi {
     }
 
     @Override
-    public BackendRenderPipeline.Pending compilePipeline(final BackendRenderPipeline.CreateInfo createInfo) {
+    public BackendRenderPipeline.Pending compilePipeline(final CompiledRenderPipeline.CreateInfo createInfo) {
         FrameExtension extension = this.extension;
         if (extension != null) {
             extension.onPipelineCompiled();

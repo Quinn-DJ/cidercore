@@ -51,8 +51,10 @@ public abstract class LevelRendererFrameStageMixin {
     @Inject(method = "executeSolid", at = @At("RETURN"))
     private void cidercore$afterOpaque(
         final ChunkSectionsToRender chunkSectionsToRender,
+        final ChunkSectionsToRender.ImprovedFogTextures improvedFogTextures,
         final PreparedFrame preparedFrame,
         final RenderPass renderPass,
+        final boolean renderOutline,
         final CallbackInfo callback
     ) {
         CidercoreFrameStages.instance().dispatchAfterOpaque(this.levelRenderState, renderPass);

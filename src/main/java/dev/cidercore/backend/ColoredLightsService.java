@@ -220,6 +220,7 @@ public final class ColoredLightsService implements ColoredLights {
 		register(Blocks.CAVE_VINES_PLANT, 1.00F, 0.85F, 0.45F, 0.8F);
 		register(Blocks.SEA_PICKLE, 0.55F, 1.00F, 0.90F, 0.5F);
 		register(Blocks.AMETHYST_CLUSTER, 0.60F, 0.35F, 1.00F, 0.6F);
+		register(Blocks.ICE_CRYSTAL, 0.55F, 0.90F, 1.00F, 0.7F);
 		register(Blocks.LIGHT, 1.00F, 1.00F, 1.00F, 1.0F);
 		// Weathering copper light blocks are collections in Blocks; register every block whose id carries the path.
 		for (Block block : BuiltInRegistries.BLOCK) {
@@ -1118,7 +1119,9 @@ public final class ColoredLightsService implements ColoredLights {
 	private void registerFilterDefaults() {
 		this.filters.putIfAbsent(Blocks.WATER, new Filter(new LightColor(0.25F, 0.45F, 1.00F), 0.60F));
 		this.filters.putIfAbsent(Blocks.ICE, new Filter(new LightColor(0.70F, 0.90F, 1.00F), 0.85F));
+		this.filters.putIfAbsent(Blocks.BRITTLE_ICE, new Filter(new LightColor(0.70F, 0.90F, 1.00F), 0.85F));
 		this.filters.putIfAbsent(Blocks.PACKED_ICE, new Filter(new LightColor(0.70F, 0.90F, 1.00F), 0.85F));
+		this.filters.putIfAbsent(Blocks.PACKED_ICE_BRICKS, new Filter(new LightColor(0.70F, 0.90F, 1.00F), 0.85F));
 		this.filters.putIfAbsent(Blocks.BLUE_ICE, new Filter(new LightColor(0.55F, 0.75F, 1.00F), 0.80F));
 		this.filters.putIfAbsent(Blocks.TINTED_GLASS, new Filter(new LightColor(0.25F, 0.25F, 0.30F), 0.85F));
 		for (Block block : BuiltInRegistries.BLOCK) {

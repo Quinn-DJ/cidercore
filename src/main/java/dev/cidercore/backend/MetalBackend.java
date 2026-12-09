@@ -64,7 +64,7 @@ public class MetalBackend implements GpuBackend {
     }
 
     @Override
-    public GpuDevice createDevice(final GpuDebugOptions debugOptions) throws BackendCreationException {
+    public GpuDevice createDevice(final String applicationName, final int applicationVersion, final GpuDebugOptions debugOptions) throws BackendCreationException {
         long context;
         try {
             context = MetalNative.contextCreate();
@@ -84,6 +84,6 @@ public class MetalBackend implements GpuBackend {
         }
         MetalDevice device = new MetalDevice(context, debugOptions.useLabels());
         LOGGER.info("Ciderlight: created Metal device {}", device.getDeviceInfo().name());
-        return new FrontendGpuDevice(device);
+        return new FrontendGpuDevice(device, debugOptions);
     }
 }

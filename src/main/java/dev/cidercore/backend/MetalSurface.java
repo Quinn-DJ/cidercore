@@ -39,6 +39,11 @@ public class MetalSurface implements GpuSurfaceBackend {
     }
 
     @Override
+    public boolean isDXGI() {
+        return false;
+    }
+
+    @Override
     public void configure(final GpuSurface.Configuration config) throws SurfaceException {
         this.width = config.width();
         this.height = config.height();

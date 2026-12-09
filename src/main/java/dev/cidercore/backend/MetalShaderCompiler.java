@@ -1,8 +1,7 @@
 package dev.cidercore.backend;
 
 import com.mojang.renderpearl.api.pipeline.ShaderType;
-import com.mojang.renderpearl.backend.api.BackendRenderPipeline;
-import com.mojang.renderpearl.backend.api.SpvModule;
+import com.mojang.renderpearl.api.pipeline.SpvModule;
 import java.nio.IntBuffer;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
@@ -27,8 +26,7 @@ public final class MetalShaderCompiler {
     private MetalShaderCompiler() {
     }
 
-    public static Result translate(final BackendRenderPipeline.CreateInfo.Shader shader, final int uniformCount, final boolean points) {
-        SpvModule module = shader.module();
+    public static Result translate(final SpvModule module, final int uniformCount, final boolean points) {
         int model = module.type() == ShaderType.VERTEX ? EXECUTION_MODEL_VERTEX : EXECUTION_MODEL_FRAGMENT;
         IntBuffer spirv = module.spv().asIntBuffer();
         long context = 0L;
@@ -69,10 +67,10 @@ public final class MetalShaderCompiler {
                 .msl_buffer(PUSH_CONSTANT_BUFFER);
             check(Spvc.spvc_compiler_msl_add_resource_binding(compiler, binding), "add push constant binding");
 
-            check(Spvc.spvc_compiler_set_entry_point(compiler, shader.entryPoint(), model), "set entry point");
+            check(Spvc.spvc_compiler_set_entry_point(compiler, module.entryPoint(), model), "set entry point");
             check(Spvc.spvc_compiler_compile(compiler, ptr), "compile to MSL");
             String source = MemoryUtil.memUTF8(ptr.get(0));
-            String entry = Spvc.spvc_compiler_get_cleansed_entry_point_name(compiler, shader.entryPoint(), model);
+            String entry = Spvc.spvc_compiler_get_cleansed_entry_point_name(compiler, module.entryPoint(), model);
             return new Result(source, entry);
         } finally {
             if (context != 0L) {

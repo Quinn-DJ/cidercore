@@ -4,7 +4,9 @@ import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.GpuQueryPool;
 import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
 import com.mojang.renderpearl.api.pipeline.IndexType;
+import com.mojang.renderpearl.api.pipeline.RenderPassLayout;
 import com.mojang.renderpearl.api.pipeline.UniformType;
 import com.mojang.renderpearl.backend.api.BackendRenderPipeline;
 import com.mojang.renderpearl.backend.api.RenderPassBackend;
@@ -27,11 +29,14 @@ public class MetalRenderPass implements RenderPassBackend {
 
     private final MetalDevice device;
     private final MetalCommandEncoder encoder;
+    private final RenderPassDescriptor descriptor;
+    private final boolean[] attachmentInitialized;
+    private int currentSubpassIndex;
     private long enc;
     private final RenderPass.@Nullable RenderArea renderArea;
     private final int width;
     private final int height;
-    private final boolean hasDepth;
+    private boolean hasDepth;
     private final boolean main;
     /** The first-person "Item in hand" pass: item pipelines use their variant with the metal shine. */
     private final boolean hand;
@@ -76,19 +81,51 @@ public class MetalRenderPass implements RenderPassBackend {
     }
 
     MetalRenderPass(
-        final MetalDevice device, final MetalCommandEncoder encoder, final long enc, final RenderPass.@Nullable RenderArea renderArea,
+        final MetalDevice device, final MetalCommandEncoder encoder, final RenderPassDescriptor descriptor,
+        final boolean[] attachmentInitialized, final long enc, final RenderPass.@Nullable RenderArea renderArea,
         final int width, final int height, final boolean hasDepth, final boolean main, final boolean hand
     ) {
         this.main = main;
         this.hand = hand;
         this.device = device;
         this.encoder = encoder;
+        this.descriptor = descriptor;
+        this.attachmentInitialized = attachmentInitialized;
         this.enc = enc;
         this.renderArea = renderArea;
         this.width = width;
         this.height = height;
         this.hasDepth = hasDepth;
         this.disableScissor();
+    }
+
+    public RenderPassLayout layout() {
+        return this.descriptor.layout();
+    }
+
+    public RenderPassLayout.Subpass activeSubpass() {
+        return this.descriptor.layout().subpass(this.currentSubpassIndex);
+    }
+
+    @Override
+    public void nextSubpass() {
+        this.endForSplit();
+        this.currentSubpassIndex++;
+        int[] size = new int[2];
+        long[] mainTargets = new long[2];
+        this.enc = this.encoder.openSubpassEncoder(this.descriptor, this.currentSubpassIndex, this.attachmentInitialized, false, size, mainTargets);
+        this.hasDepth = this.activeSubpass().depthStencilAttachment() >= 0;
+        this.appliedPipeline = null;
+        MetalNative.passSetScissor(this.enc, this.scissorX, this.scissorY, this.scissorW, this.scissorH, this.width, this.height);
+        if (this.viewport != null) {
+            MetalNative.passSetViewport(this.enc, this.viewport[0], this.viewport[1], this.viewport[2], this.viewport[3]);
+        }
+        for (int slot = 0; slot < this.vertexBuffers.length; slot++) {
+            if (this.vertexBuffers[slot] != 0L) {
+                MetalNative.passSetVertexBuffer(this.enc, slot, this.vertexBuffers[slot], this.vertexOffsets[slot]);
+            }
+        }
+        this.invalidateBindings();
     }
 
     boolean isMain() {
@@ -219,7 +256,7 @@ public class MetalRenderPass implements RenderPassBackend {
         this.scissorSet = true;
     }
 
-    /** NeoForge adds this to RenderPassBackend; with Fabric nothing calls it. */
+    @Override
     public void setViewport(final int x, final int y, final int width, final int height) {
         this.viewport = new int[]{x, y, width, height};
         MetalNative.passSetViewport(this.enc, x, y, width, height);
@@ -286,6 +323,8 @@ public class MetalRenderPass implements RenderPassBackend {
             } else if (type == UniformType.COMBINED_IMAGE_SAMPLER) {
                 TextureViewAndSampler tvs = (TextureViewAndSampler)value;
                 this.bindings.set(i, 2, stages, ((MetalTextureView)tvs.view()).handle(), ((MetalSampler)tvs.sampler()).handle(), 0L);
+            } else if (type == UniformType.INPUT_ATTACHMENT) {
+                this.bindings.set(i, 3, stages, ((MetalTextureView)value).handle(), 0L, 0L);
             } else {
                 this.bindings.set(i, 3, stages, this.device.texelBufferView((GpuBufferSlice)value, p.uniformFormat(i)), 0L, 0L);
             }
@@ -523,18 +562,18 @@ public class MetalRenderPass implements RenderPassBackend {
         // The shadow passes leave out sections outside their map; for that they read the draw arguments and section
         // positions on the CPU, from wherever this frame's copy of them is (MetalBuffer.readable).
         MetalBuffer commandBuffer = (MetalBuffer)commands.buffer();
-        MetalBuffer sections = this.vertexBufferObjects[1];
+        MetalBuffer sections = this.vertexBufferObjects[0];
         long commandsAddress = 0L;
         long sectionsAddress = 0L;
         int sectionCount = 0;
-        if (p.sectionStride() > 0 && sections != null && sections.handle() == this.vertexBuffers[1]) {
+        if (p.sectionStride() > 0 && sections != null && sections.handle() == this.vertexBuffers[0]) {
             long submit = this.encoder.currentSubmitIndex();
             long completed = this.encoder.completedSubmitIndex();
             commandsAddress = commandBuffer.readable(submit, completed, commands.offset());
             if (commandsAddress != 0L && commandBuffer.readableLength() < drawCount * 20L) {
                 commandsAddress = 0L;
             }
-            sectionsAddress = sections.readable(submit, completed, this.vertexOffsets[1]);
+            sectionsAddress = sections.readable(submit, completed, this.vertexOffsets[0]);
             sectionCount = (int)Math.min(sections.readableLength() / p.sectionStride(), Integer.MAX_VALUE);
             if (sectionsAddress == 0L) {
                 commandsAddress = 0L;
@@ -543,9 +582,21 @@ public class MetalRenderPass implements RenderPassBackend {
         this.terrainCommands = commandsAddress;
         this.terrainSections = sectionsAddress;
         this.terrainSectionCount = sectionCount;
+        long vertexBuf = 0L;
+        long vertexOff = 0L;
+        long vertexLen = 0L;
+        long vertexTexelView = 0L;
+        int tvbIdx = p.terrainVertexBufferUniform();
+        if (tvbIdx >= 0 && this.uniforms[tvbIdx] instanceof GpuBufferSlice tvbSlice) {
+            vertexBuf = ((MetalBuffer)tvbSlice.buffer()).handle();
+            vertexOff = tvbSlice.offset();
+            vertexLen = tvbSlice.length();
+            vertexTexelView = this.bindings.objects[tvbIdx];
+        }
         long span = HitchTrace.begin();
         extension.onTerrainDraw(new TerrainDraw(
-            p.terrainKind(), shadowDesc, this.vertexBuffers[0], this.vertexOffsets[0], this.vertexBuffers[1], this.vertexOffsets[1], ib.handle(),
+            p.terrainKind(), shadowDesc, vertexBuf, vertexOff, vertexLen, vertexTexelView,
+            this.vertexBuffers[0], this.vertexOffsets[0], ib.handle(),
             this.indexType, ((MetalBuffer)commands.buffer()).handle(), commands.offset(), drawCount,
             ((MetalBuffer)globals.buffer()).handle(), globals.offset(),
             ((MetalBuffer)projection.buffer()).latestContents() + projection.offset(), ((MetalBuffer)terrain.buffer()).latestContents() + terrain.offset(),

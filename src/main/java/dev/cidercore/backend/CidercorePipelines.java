@@ -1,7 +1,7 @@
 package dev.cidercore.backend;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.ShaderType;
 import dev.cidercore.api.PipelineRegistrar;
 import dev.cidercore.api.ShaderSource;
@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import net.minecraft.client.renderer.RenderPassLayouts;
 import net.minecraft.resources.Identifier;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -83,7 +84,10 @@ public final class CidercorePipelines implements PipelineRegistrar {
             return null;
         }
         try {
-            return com.mojang.blaze3d.systems.RenderSystem.getCompiledPipelineNullable(registration.pipeline());
+            var subpass = (registration.pipeline().getDepthStencilState() != null
+                ? RenderPassLayouts.COLOR_DEPTH
+                : RenderPassLayouts.COLOR_ONLY).subpass(0);
+            return com.mojang.blaze3d.systems.RenderSystem.getCompiledPipelineNullable(registration.pipeline(), subpass);
         } catch (RuntimeException exception) {
             return null;
         }

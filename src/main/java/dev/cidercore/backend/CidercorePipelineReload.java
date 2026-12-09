@@ -4,8 +4,9 @@ import dev.cidercore.api.PipelineReload;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.ShaderManager;
+import net.minecraft.client.renderer.pipeline.RenderPipelines;
+import net.minecraft.client.renderer.state.OptionsRenderState;
 import net.minecraft.server.packs.resources.PreparableReloadListener;
 import net.minecraft.util.Util;
 import org.jspecify.annotations.Nullable;
@@ -84,7 +85,10 @@ public final class CidercorePipelineReload implements PipelineReload {
 		this.applying = true;
 		this.startedAt = Util.getMillis();
 		this.compiled = 0;
-		this.total = RenderPipelines.requiredPipelines().size() + RenderPipelines.optionalPipelines().size();
+		OptionsRenderState opts = new OptionsRenderState();
+		game().options.extractRenderState(opts);
+		this.total = (int)(RenderPipelines.staticPipelinesToPrecompile().count()
+			+ RenderPipelines.dynamicPipelinesToPrecompile(new ShaderManager.PipelineCompilationContext(opts, true)).count());
 		this.slowWarned = false;
 		this.generation = generation;
 		this.onSuccess = onSuccess;
