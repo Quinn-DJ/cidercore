@@ -2,8 +2,8 @@ package dev.cidercore.api;
 
 import org.jspecify.annotations.Nullable;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 
 /**
  * Lets a module hand custom render pipelines and their GLSL to the core, so they are compiled by the game's own shader

@@ -1,5 +1,6 @@
 package dev.cidercore.api;
 
+import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 import com.mojang.renderpearl.api.pipeline.ShaderType;
 import com.mojang.renderpearl.backend.api.BackendRenderPipeline;
 import org.jspecify.annotations.Nullable;
@@ -19,7 +20,7 @@ public interface PipelineTransformer {
 	 * {@link PipelinePlan#particleLibrary()} must already be compiled through
 	 * {@link MetalDeviceApi#createLibrary(String)}.</p>
 	 */
-	@Nullable PipelinePlan plan(MetalDeviceApi device, BackendRenderPipeline.CreateInfo info);
+	@Nullable PipelinePlan plan(MetalDeviceApi device, CompiledRenderPipeline.CreateInfo info);
 
 	/**
 	 * Patches one translated shader module before it is compiled. Return {@code null} to leave it

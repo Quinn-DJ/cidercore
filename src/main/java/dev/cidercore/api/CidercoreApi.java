@@ -20,11 +20,12 @@ import org.jspecify.annotations.Nullable;
  * renderpearl pipelines with their GLSL, create custom {@code RenderType}s and hook the level frame. The
  * colored-light service ({@link #coloredLights()}) was additive in 0.3.0. <b>v3</b> (0.4.0) adds the section draw
  * path ({@link #sections()}) for LOD-style modules: pooled section geometry, per-instance placement and one indirect
- * draw per material group; the v2 surface is unchanged.</p>
+ * draw per material group; the v2 surface is unchanged. <b>v4</b> (0.5.0, MC 26.4) updates {@link dev.cidercore.api.frame.TerrainDraw}
+ * to expose the pulled {@code TerrainVertexBuffer} texel view and length alongside Slot 0 {@code CHUNK_DATA_INSTANCED}.</p>
  */
 public final class CidercoreApi {
     /** Bumped on every breaking change to the surface below. */
-    public static final int API_VERSION = 3;
+    public static final int API_VERSION = 4;
 
     /** {@link #supports(int)} bit: the module pipeline registry ({@link #pipelines()}). */
     public static final int CAPABILITY_PIPELINE_REGISTRAR = 1;

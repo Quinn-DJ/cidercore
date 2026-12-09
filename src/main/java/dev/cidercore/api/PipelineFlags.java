@@ -14,7 +14,7 @@ public final class PipelineFlags {
 	public static final int KIND_TRANSLUCENT = 3;
 
 	/** First uniform slot the frame extension fills by itself in the main pass. */
-	public static final int FIRST_FRAME_SLOT = 6;
+	public static final int FIRST_FRAME_SLOT = 10;
 
 	/** Fixed-function blending as vanilla asks for it. */
 	public static final int ALPHA_VANILLA = 0;

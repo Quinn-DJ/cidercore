@@ -133,12 +133,9 @@ final class ClasspathShaderSource implements ShaderSource {
     }
 
     private String resourcePath(final Identifier shaderId, final ShaderType stage) {
-        // ShaderType.idConverter() is FileToIdConverter("shaders", ".vsh"/".fsh"); using it keeps the convention in
-        // one place instead of hard-coding the extensions here.
-        var converter = stage.idConverter();
         if (this.basePath != null) {
-            return this.basePath + converter.extension();
+            return this.basePath + stage.getExtension();
         }
-        return "/assets/" + shaderId.getNamespace() + "/" + converter.prefix() + "/" + shaderId.getPath() + converter.extension();
+        return "/assets/" + shaderId.getNamespace() + "/shaders/" + shaderId.getPath() + stage.getExtension();
     }
 }
